@@ -31,9 +31,9 @@ python3 -m pip install huggingface_hub pandas   # the scripts import them at mod
 HF_HUB_OFFLINE=1 python3 -m unittest discover -s expedition-tiny-aya/evaluation/scripts -p 'test_*.py' -v
 ```
 
-Summary lines to expect (count as of 2026-10-13; it grows, it never shrinks):
+Summary lines to expect (count as of 2026-11-30; it grows, it never shrinks):
 
-- `Ran 189 tests in 0.3s` then `OK`
+- `Ran 295 tests in 2.1s` then `OK`
 
 `.github/workflows/tests.yml` runs the same command on Python 3.12 with `HF_HUB_OFFLINE: "1"` set
 for the job; Python 3.14 also passes locally.
@@ -47,6 +47,8 @@ Facts behind that command:
   bare module name (`import reparse_results`), so no package install is needed.
 - The `build_*.py` scripts that rebuild published tables do download per-row data from Hugging Face
   and are not part of the test run.
+- `build_significance.py` imports `scipy` only when its t-tests run. Its tests replace that import
+  with a stand-in, so the suite does not need `scipy`; running the script does.
 
 ## Merge evidence and PR conventions
 

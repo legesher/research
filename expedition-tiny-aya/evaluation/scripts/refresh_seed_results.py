@@ -842,9 +842,11 @@ class Refresh:
         }
         for script in BUILD_SCRIPTS:
             self._run(SCRIPTS_DIR / script, env=env)
-        self._run(SCRIPTS_DIR / "build_significance.py", env=env)
-        changed = self._diff_tables()
         prov = ["--provisional", *sorted(self.provisional)] if self.provisional else []
+        # Reads the per-row results of every session from the Hub cache for
+        # its paired tests (a one-time download of about 1.9 GB).
+        self._run(SCRIPTS_DIR / "build_significance.py", *prov, env=env)
+        changed = self._diff_tables()
         print(self._run(SCRIPTS_DIR / "build_cross_seed_variance.py", "--cells", str(self.tables / "vs_baseline_cells.tsv"), *prov))
         if self.args.upload and changed:
             self._upload_tables(changed, overlaid)
