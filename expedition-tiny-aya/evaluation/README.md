@@ -107,15 +107,7 @@ Only needed to share the cache outside the team's Kaggle accounts. From the save
 4. **Save Version** → **Save & Run All (Commit)**. The run uses the settings saved with the notebook, so check that Internet still shows on first. Kaggle runs the whole notebook in the background, so you can close the tab: it finds the attached cache, runs both prompt templates in parallel on the two GPUs, and its last cell opens a pull request with the results on `legesher/language-decoded-experiments`.
 5. **When the version finishes,** open its log and copy the `HF PR:` link printed at the end. The result files are also in the version's **Output** tab. If the run stopped early, the log shows which cell raised and why.
 
-Repeat for each `(condition, seed)`. Every condition runs at seeds 42, 123 and 456, so the full sweep is **37 Kaggle sessions**:
-
-- 1 baseline
-- 6 cond-1-en-{5k,20k} (2 sizes × 3 seeds)
-- 18 cond-2-{zh,es,ur}-{5k,20k} (3 langs × 2 sizes × 3 seeds)
-- 3 cond-3-zh-5k (3 seeds)
-- 9 cond-5-{zh,es,ur}-5k (3 langs × 3 seeds)
-
-`refresh_seed_results.py status` shows which of them are still to run; see [Running a new seed](#running-a-new-seed).
+Repeat for every `(condition, seed)` in the [eval matrix table](#per-condition-eval-matrix): the full sweep is **37 Kaggle sessions**. `refresh_seed_results.py status` shows which are still to run; see [Running a new seed](#running-a-new-seed).
 
 <details>
 <summary>What each cell does (for troubleshooting a failed run)</summary>
