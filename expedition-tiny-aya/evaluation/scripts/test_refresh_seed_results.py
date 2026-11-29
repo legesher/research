@@ -130,9 +130,9 @@ class LadderTests(unittest.TestCase):
     def test_picker_lists_the_registered_seeds_and_the_readme_never_runs_ahead(self):
         """The eval notebook's picker comment is what the person at Kaggle
         reads, so it lists exactly the seeds EVAL_MATRIX registers. The
-        evaluation README's matrix describes seeds with results and is updated
-        when they land, so it may trail EVAL_MATRIX (a seed registered ahead of
-        its runs) but never list a seed the notebook does not register, and its
+        evaluation README's matrix lists the seeds each condition is evaluated
+        at; it may trail EVAL_MATRIX (a seed registered before the README is
+        updated) but never list a seed the notebook does not register, and its
         session total matches its own table."""
         matrix = rsr.load_eval_matrix()
         nb = json.loads(rsr.NOTEBOOK.read_text(encoding="utf-8"))

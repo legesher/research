@@ -29,21 +29,21 @@ The preprocessing notebook caches all 4 dataset languages × 4 instruction-langu
 | ------------------ | ------------ | -------------- | ----------------- | --------------------------- | ---------------- |
 | baseline (no FT)   | —            | en, zh, es, ur | en, zh, es, ur    | **128**                     | n/a (base model) |
 | condition-1-en-5k  | 42, 123, 456 | en, zh, es, ur | en, zh, es, ur    | **128**                     | ✅ all seeds     |
-| condition-1-en-20k | 42, 123      | en, zh, es, ur | en, zh, es, ur    | **128**                     | ✅ all seeds     |
+| condition-1-en-20k | 42, 123, 456 | en, zh, es, ur | en, zh, es, ur    | **128**                     | 42, 123          |
 | condition-2-zh-5k  | 42, 123, 456 | en, zh, es, ur | en, zh            | **64**                      | ✅ all seeds     |
-| condition-2-zh-20k | 42, 123      | en, zh, es, ur | en, zh            | **64**                      | ✅ all seeds     |
+| condition-2-zh-20k | 42, 123, 456 | en, zh, es, ur | en, zh            | **64**                      | ✅ all seeds     |
 | condition-2-es-5k  | 42, 123, 456 | en, zh, es, ur | en, es            | **64**                      | ✅ all seeds     |
-| condition-2-es-20k | 42, 123      | en, zh, es, ur | en, es            | **64**                      | ✅ all seeds     |
+| condition-2-es-20k | 42, 123, 456 | en, zh, es, ur | en, es            | **64**                      | 42, 123          |
 | condition-2-ur-5k  | 42, 123, 456 | en, zh, es, ur | en, ur            | **64**                      | ✅ all seeds     |
-| condition-2-ur-20k | 42, 123      | en, zh, es, ur | en, ur            | **64**                      | ✅ all seeds     |
-| condition-3-zh-5k  | 42, 123      | en, zh, es, ur | en, zh            | **64**                      | ✅ all seeds     |
-| condition-5-zh-5k  | 42, 123      | en, zh, es, ur | en, zh            | **64**                      | ✅ all seeds     |
-| condition-5-es-5k  | 42, 123      | en, zh, es, ur | en, es            | **64**                      | ✅ all seeds     |
-| condition-5-ur-5k  | 42, 123      | en, zh, es, ur | en, ur            | **64**                      | ✅ all seeds     |
+| condition-2-ur-20k | 42, 123, 456 | en, zh, es, ur | en, ur            | **64**                      | ✅ all seeds     |
+| condition-3-zh-5k  | 42, 123, 456 | en, zh, es, ur | en, zh            | **64**                      | ✅ all seeds     |
+| condition-5-zh-5k  | 42, 123, 456 | en, zh, es, ur | en, zh            | **64**                      | 42, 123          |
+| condition-5-es-5k  | 42, 123, 456 | en, zh, es, ur | en, es            | **64**                      | 42, 123          |
+| condition-5-ur-5k  | 42, 123, 456 | en, zh, es, ur | en, ur            | **64**                      | 42, 123          |
 
 Cells per `(condition, seed)` = 4 benchmarks × 2 templates × dataset-langs × instruction-langs.
 
-The table lists the seeds whose evaluations are published, and its adapters are all on Hugging Face. `EVAL_MATRIX` in `evaluate.ipynb` can register a seed before its sessions have run, so it may list more seeds than this table; a registered seed whose adapter is not yet on Hugging Face fails to load in the eval notebook. [Running a new seed](#running-a-new-seed) shows how to find and run the sessions that are not in the table yet.
+Every condition is evaluated at three seeds: 42, 123 and 456. The **Adapter on HF** column shows which of those adapters are on Hugging Face; a session whose adapter is not there yet fails to load in the eval notebook. `scripts/refresh_seed_results.py status` reports which sessions are complete, and [Running a new seed](#running-a-new-seed) shows how to run the rest.
 
 **Rule for condition-2/3/5:** instruction language is always English OR the model's trained-on language, regardless of which dataset language we're evaluating against. A condition-2-ur model evaluated on `xnli_zh` gets either English or Urdu instructions, never Chinese — the model wasn't trained to follow Chinese instructions in that condition.
 
@@ -53,18 +53,18 @@ The table lists the seeds whose evaluations are published, and its adapters are 
 legesher/language-decoded-lora/
 └── tiny-aya-base/
     ├── condition-1-en-5k-seed{42,123,456}/
-    ├── condition-1-en-20k-seed{42,123}/
+    ├── condition-1-en-20k-seed{42,123,456}/
     ├── condition-2-{zh,es,ur}-5k-seed{42,123,456}/
-    ├── condition-2-{zh,es,ur}-20k-seed{42,123}/
-    ├── condition-3-zh-5k-seed{42,123}/
-    └── condition-5-{es,zh,ur}-5k-c4ai-aya-expanse-32b-seed{42,123}/
+    ├── condition-2-{zh,es,ur}-20k-seed{42,123,456}/
+    ├── condition-3-zh-5k-seed{42,123,456}/
+    └── condition-5-{es,zh,ur}-5k-c4ai-aya-expanse-32b-seed{42,123,456}/
 ```
 
 **Naming rule.** An adapter folder is `{data config}-seed{seed}`, where `{data config}` is the `legesher/language-decoded-data` config the adapter was trained on. That is the name the training notebook uploads under (`{CONDITION_NAME}-seed{seed}`), so the eval template finds a new seed without a rename. The data config is the condition key itself, except for condition 5, whose configs carry the generator model (`-c4ai-aya-expanse-32b`). Folders under `legesher/language-decoded-experiments` use the condition key alone (`phase3/conditions/condition-5-zh-5k/`). The cond-3 folders were named `condition-3-zh-5k-native-code-seed{42,123}` until October 2026; the LoRA repo's `MANIFEST.md` records the rename. `test_refresh_seed_results.py` checks every registered template against this rule.
 
 The eval script loads each adapter via `FastLanguageModel.from_pretrained(model_name=LORA_REPO, subfolder=<path>)`. For `baseline`, no subfolder; it loads `CohereLabs/tiny-aya-base` directly.
 
-**Seeds and statistical reporting.** Conditions with multiple registered seeds (cond-1-en-5k and cond-2-{zh,es,ur}-5k at three seeds; cond-1-en-20k, cond-2-{zh,es,ur}-20k, cond-3-zh-5k and cond-5-{zh,es,ur}-5k at two) should be evaluated at every seed and reported as mean ± std. Single-seed conditions are point estimates. The seed-123 sessions of the 20k, cond-3 and cond-5 conditions were all published by 2026-10-18 and are labelled provisional: they were evaluated in a later software environment than the seed-42 sessions, and `analysis/phase-3/cross-seed-variance-by-condition.md` marks them until the drift check between the two environments is resolved. `scripts/refresh_seed_results.py status` lists the current state per session. Aggregation happens offline from the per-`(condition, seed)` summary JSONs.
+**Seeds and statistical reporting.** Every condition should be evaluated at all three seeds and reported as mean ± std. The seed-123 sessions of the 20k, cond-3 and cond-5 conditions were all published by 2026-10-18 and are labelled provisional: they were evaluated in a later software environment than the seed-42 sessions, and `analysis/phase-3/cross-seed-variance-by-condition.md` marks them until the drift check between the two environments is resolved. `scripts/refresh_seed_results.py status` lists the current state per session. Aggregation happens offline from the per-`(condition, seed)` summary JSONs.
 
 ## Prompt Templates
 
@@ -107,15 +107,15 @@ Only needed to share the cache outside the team's Kaggle accounts. From the save
 4. **Save Version** → **Save & Run All (Commit)**. The run uses the settings saved with the notebook, so check that Internet still shows on first. Kaggle runs the whole notebook in the background, so you can close the tab: it finds the attached cache, runs both prompt templates in parallel on the two GPUs, and its last cell opens a pull request with the results on `legesher/language-decoded-experiments`.
 5. **When the version finishes,** open its log and copy the `HF PR:` link printed at the end. The result files are also in the version's **Output** tab. If the run stopped early, the log shows which cell raised and why.
 
-Repeat for each `(condition, seed)`. With the seeds in the table above, the full sweep is **29 Kaggle sessions**:
+Repeat for each `(condition, seed)`. Every condition runs at seeds 42, 123 and 456, so the full sweep is **37 Kaggle sessions**:
 
 - 1 baseline
-- 3 cond-1-en-5k (seeds 42, 123, 456) + 2 cond-1-en-20k (seeds 42, 123)
-- 9 cond-2-{zh,es,ur}-5k (3 langs × 3 seeds) + 6 cond-2-{zh,es,ur}-20k (3 langs × 2 seeds)
-- 2 cond-3-zh-5k (seeds 42, 123)
-- 6 cond-5-{zh,es,ur}-5k (3 langs × 2 seeds)
+- 6 cond-1-en-{5k,20k} (2 sizes × 3 seeds)
+- 18 cond-2-{zh,es,ur}-{5k,20k} (3 langs × 2 sizes × 3 seeds)
+- 3 cond-3-zh-5k (3 seeds)
+- 9 cond-5-{zh,es,ur}-5k (3 langs × 3 seeds)
 
-Each further seed adds one session per condition it is run for; see [Running a new seed](#running-a-new-seed).
+`refresh_seed_results.py status` shows which of them are still to run; see [Running a new seed](#running-a-new-seed).
 
 <details>
 <summary>What each cell does (for troubleshooting a failed run)</summary>
@@ -137,7 +137,7 @@ Each further seed adds one session per condition it is run for; see [Running a n
 
 ## Running a new seed
 
-A new seed is any `(condition, seed)` session that is not in the [eval matrix table](#per-condition-eval-matrix) yet. Run the commands below from the repository root with `huggingface_hub` installed; `status` reads Hugging Face, so leave `HF_HUB_OFFLINE` unset.
+This covers every `(condition, seed)` session in the [eval matrix table](#per-condition-eval-matrix) that `status` does not report as `complete`, and adding a seed beyond the three. Run the commands below from the repository root with `huggingface_hub` installed; `status` reads Hugging Face, so leave `HF_HUB_OFFLINE` unset.
 
 1. **Find the sessions still to run.**
 
@@ -182,7 +182,7 @@ A new seed is any `(condition, seed)` session that is not in the [eval matrix ta
 
    It is read-only and exits non-zero on a missing session file, a session whose cells, rows, inputs or gold labels differ from the reference seed, reparsed counts that disagree with the results file, or LoRA settings and training steps that differ from the reference adapter. It writes `audit-seed<N>.md` under `--refresh-dir`.
 
-8. **Update this README** when the results are on `main`: add the seed to the condition's row in the [eval matrix table](#per-condition-eval-matrix) and the adapter tree, and recount the sweep in Stage 2. The table may trail `EVAL_MATRIX` but never list a seed it does not register, and the sweep count must match the table; `test_refresh_seed_results.py` checks both.
+8. **Update this README.** When a session's adapter lands, mark it in the **Adapter on HF** column of the [eval matrix table](#per-condition-eval-matrix). When adding a seed beyond the three, add it to every row it is registered for and to the adapter tree, and recount the sweep in Stage 2. The table never lists a seed `EVAL_MATRIX` does not register, and the sweep count must match the table; `test_refresh_seed_results.py` checks both.
 
 ## Data Sources
 
