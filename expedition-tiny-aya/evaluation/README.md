@@ -92,10 +92,6 @@ Skip this stage if the preprocess output already exists; every eval session reus
 1. Create a Kaggle Notebook from `scripts/preprocess.ipynb`, set the accelerator to CPU, turn **Internet on** (the notebook downloads the benchmarks from Hugging Face), and add `HF_TOKEN` to Kaggle Secrets.
 2. **Save Version** → **Save & Run All (Commit)**. Kaggle runs the notebook in the background and keeps its output (16 JSONL files under `eval_unsloth_artifacts/datasets/`) with that version.
 
-### Stage 2 — Attach the output
-
-The eval notebook attaches the saved preprocess notebook directly: in **Add Input**, pick the saved preprocess notebook. Nothing needs publishing.
-
 <details>
 <summary>Publishing the output as a Kaggle Dataset (not part of a normal run)</summary>
 
@@ -103,10 +99,10 @@ Only needed to share the cache outside the team's Kaggle accounts. From the save
 
 </details>
 
-### Stage 3 — Evaluate (2× T4 GPU)
+### Stage 2 — Evaluate (2× T4 GPU)
 
 1. **Create a Kaggle Notebook** from `scripts/evaluate.ipynb`. In the notebook settings, set the accelerator to **GPU T4 ×2** and turn **Internet on** (Session options; Kaggle allows it only on a phone-verified account). Without internet the install, the adapter download and the upload all fail. Add `HF_TOKEN` to Kaggle Secrets, with write access to `legesher/language-decoded-experiments` (the notebook uploads its results there).
-2. **Add Input** → attach the preprocess notebook from Stage 2, not a training notebook.
+2. **Add Input** → pick the saved preprocess notebook from Stage 1, not a training notebook. Every session attaches the same one.
 3. **Set `CONDITION` and `SEED`** in the first cell, using a seed the comment lists for that condition (`SEED = "none"` for baseline). Leave `N_SAMPLES = None` for a full run; a small number such as `20` makes a few-minute smoke run instead.
 4. **Save Version** → **Save & Run All (Commit)**. The run uses the settings saved with the notebook, so check that Internet still shows on first. Kaggle runs the whole notebook in the background, so you can close the tab: it finds the attached cache, runs both prompt templates in parallel on the two GPUs, and its last cell opens a pull request with the results on `legesher/language-decoded-experiments`.
 5. **When the version finishes,** open its log and copy the `HF PR:` link printed at the end. The result files are also in the version's **Output** tab. If the run stopped early, the log shows which cell raised and why.
@@ -164,7 +160,7 @@ A new seed is any `(condition, seed)` session that is not in the [eval matrix ta
 
 3. **Check the adapter folder name.** The eval loads `tiny-aya-base/{data config}-seed{seed}` (see the [naming rule](#per-condition-eval-matrix)). For condition 5 the folder carries the `-c4ai-aya-expanse-32b` infix. A folder for the right condition and seed under another name shows as `adapter misnamed`; rename it on the LoRA repo rather than changing the template.
 
-4. **Run the session** with [Stage 3](#stage-3--evaluate-2-t4-gpu): attach the same preprocess output the published sessions used, set `CONDITION` and `SEED`, then **Save & Run All (Commit)**. A smoke run with `N_SAMPLES` first is cheap and catches a missing adapter or cache before the multi-hour run.
+4. **Run the session** with [Stage 2](#stage-2--evaluate-2-t4-gpu): attach the same preprocess output the published sessions used, set `CONDITION` and `SEED`, then **Save & Run All (Commit)**. A smoke run with `N_SAMPLES` first is cheap and catches a missing adapter or cache before the multi-hour run.
 
 5. **Merge the results pull request** on `legesher/language-decoded-experiments` once it carries the four JSONs for both templates.
 
@@ -186,7 +182,7 @@ A new seed is any `(condition, seed)` session that is not in the [eval matrix ta
 
    It is read-only and exits non-zero on a missing session file, a session whose cells, rows, inputs or gold labels differ from the reference seed, reparsed counts that disagree with the results file, or LoRA settings and training steps that differ from the reference adapter. It writes `audit-seed<N>.md` under `--refresh-dir`.
 
-8. **Update this README** when the results are on `main`: add the seed to the condition's row in the [eval matrix table](#per-condition-eval-matrix) and the adapter tree, and recount the sweep in Stage 3. The table may trail `EVAL_MATRIX` but never list a seed it does not register, and the sweep count must match the table; `test_refresh_seed_results.py` checks both.
+8. **Update this README** when the results are on `main`: add the seed to the condition's row in the [eval matrix table](#per-condition-eval-matrix) and the adapter tree, and recount the sweep in Stage 2. The table may trail `EVAL_MATRIX` but never list a seed it does not register, and the sweep count must match the table; `test_refresh_seed_results.py` checks both.
 
 ## Data Sources
 
