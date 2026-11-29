@@ -87,51 +87,55 @@ Preprocess runs once. Every later eval session, including a new seed, attaches t
 
 ### Stage 1 — Preprocess (CPU)
 
-1. Create a Kaggle Notebook, upload `scripts/preprocess.ipynb`, set accelerator to CPU (GPU is wasted here).
-2. Add `HF_TOKEN` to Kaggle Secrets (the notebook reads it via `UserSecretsClient`).
-3. Run all cells. The notebook downloads XNLI, X-CSQA, SIB-200, Belebele for en/zh/es/ur and tokenizes prompts (4 instruction langs × 2 templates × 4 benchmarks) against `CohereLabs/tiny-aya-base`.
-4. Commit (Save Version). 16 JSONL files land in `/kaggle/working/eval_unsloth_artifacts/datasets/`.
+Skip this stage if the preprocess output already exists; every eval session reuses it.
 
-### Stage 2 — Make the output attachable
+1. Create a Kaggle Notebook from `scripts/preprocess.ipynb`, set the accelerator to CPU, and add `HF_TOKEN` to Kaggle Secrets.
+2. **Save Version** → **Save & Run All (Commit)**. Kaggle runs the notebook in the background and keeps its output (16 JSONL files under `eval_unsloth_artifacts/datasets/`) with that version.
 
-The eval notebook can attach the saved preprocess notebook's output directly: in **Add Input**, pick the saved preprocess notebook. To share it more widely, publish it instead: from the saved version, use **Output → New Dataset** (or **File → Save As Dataset**) and pick a slug (e.g., `<your-username>/aya-eval-cache-phase3`).
+### Stage 2 — Attach the output
+
+The eval notebook attaches the saved preprocess notebook directly: in **Add Input**, pick the saved preprocess notebook. Nothing needs publishing.
+
+<details>
+<summary>Publishing the output as a Kaggle Dataset (not part of a normal run)</summary>
+
+Only needed to share the cache outside the team's Kaggle accounts. From the saved preprocess version, use **Output → New Dataset** (or **File → Save As Dataset**) and pick a slug (e.g., `<your-username>/aya-eval-cache-phase3`). Eval sessions then attach that Dataset instead of the notebook; the setup cell finds either.
+
+</details>
 
 ### Stage 3 — Evaluate (2× T4 GPU)
 
-1. Create a Kaggle Notebook, upload `scripts/evaluate.ipynb`, set accelerator to **GPU T4 ×2** and turn internet on. Add `HF_TOKEN` to Kaggle Secrets: the notebook uses it to download the adapter and, in the upload cell, to open the results pull request, so the token needs write access to `legesher/language-decoded-experiments` if you upload from Kaggle.
-2. **Add Input** → attach the preprocess output from Stage 2. Attach the preprocess output, not a training notebook's output: the setup cell looks for `xnli_en.jsonl` under `/kaggle/input/`.
-3. **Set `CONDITION` and `SEED`** in the picker cell, the notebook's first cell. Both ship empty, with examples in comments, and the cell raises an error until both are set, so a notebook run as it is stops before installing anything. Use `SEED = "none"` for baseline, otherwise one of the seeds the picker comment lists for that condition (the comment mirrors `EVAL_MATRIX`).
+1. **Create a Kaggle Notebook** from `scripts/evaluate.ipynb`. In the notebook settings, set the accelerator to **GPU T4 ×2** and turn internet on. Add `HF_TOKEN` to Kaggle Secrets, with write access to `legesher/language-decoded-experiments` (the notebook uploads its results there).
+2. **Add Input** → attach the preprocess notebook from Stage 2, not a training notebook.
+3. **Set `CONDITION` and `SEED`** in the first cell, using a seed the comment lists for that condition (`SEED = "none"` for baseline). Leave `N_SAMPLES = None` for a full run; a small number such as `20` makes a few-minute smoke run instead.
+4. **Save Version** → **Save & Run All (Commit)**. Kaggle runs the whole notebook in the background, so you can close the tab: it finds the attached cache, runs both prompt templates in parallel on the two GPUs, and its last cell opens a pull request with the results on `legesher/language-decoded-experiments`.
+5. **When the version finishes,** open its log and copy the `HF PR:` link printed at the end. The result files are also in the version's **Output** tab. If the run stopped early, the log shows which cell raised and why.
 
-   The same cell holds `N_SAMPLES`. Leave it `None` for a full run. Set it to a small number (e.g., `20`) for a smoke test that runs the whole matrix on the first N rows of each benchmark in a few minutes; its output files carry a `_smoke{N}` infix and upload to `phase3/smoke/`, so they never overwrite a full run.
+Repeat for each `(condition, seed)`. With the seeds in the table above, the full sweep is **29 Kaggle sessions**:
 
-4. **Run the session-setup cell.** It searches `/kaggle/input/` for the preprocess output, checks the cached columns (`prompt_template{1,2}_{en,zh,es,ur}` and the matching `input_ids_*`), and sets `KAGGLE_DATASET_INPUT_DIR` for the eval processes. It raises if it finds no cache or the columns are missing. If more than one cache is attached it lists them and sets nothing; set the path yourself in that case, then continue:
+- 1 baseline
+- 3 cond-1-en-5k (seeds 42, 123, 456) + 2 cond-1-en-20k (seeds 42, 123)
+- 9 cond-2-{zh,es,ur}-5k (3 langs × 3 seeds) + 6 cond-2-{zh,es,ur}-20k (3 langs × 2 seeds)
+- 2 cond-3-zh-5k (seeds 42, 123)
+- 6 cond-5-{zh,es,ur}-5k (3 langs × 2 seeds)
 
-   ```python
-   import os
-   os.environ["KAGGLE_DATASET_INPUT_DIR"] = "<one of the listed paths>"
-   ```
+Each further seed adds one session per condition it is run for; see [Running a new seed](#running-a-new-seed).
 
-   The eval script raises `RuntimeError` if `KAGGLE_DATASET_INPUT_DIR` is still unset when it starts.
+<details>
+<summary>What each cell does (for troubleshooting a failed run)</summary>
 
-5. **Run the launcher cell.** Two subprocesses spawn, GPU 0 running `template1` and GPU 1 running `template2`, and a background thread streams both log files back to the cell output so you can watch progress live. The cell blocks until both subprocesses finish, then prints `=== Both templates done ===`.
+- **Picker (first cell):** holds `CONDITION`, `SEED` and `N_SAMPLES`. It raises until `CONDITION` and `SEED` are set, so an unedited notebook stops before installing anything. Smoke runs (`N_SAMPLES` set) write files with a `_smoke{N}` infix and upload to `phase3/smoke/`, so they never overwrite a full run.
+- **Session setup:** searches `/kaggle/input/` for `xnli_en.jsonl`, checks the cached columns (`prompt_template{1,2}_{en,zh,es,ur}` and the matching `input_ids_*`), and sets `KAGGLE_DATASET_INPUT_DIR`. `Couldn't find preprocess.ipynb output under /kaggle/input/` means no preprocess output is attached (a training notebook's output is the usual mix-up). If more than one cache is attached it lists them and sets nothing; add a cell after it with `os.environ["KAGGLE_DATASET_INPUT_DIR"] = "<one of the listed paths>"`.
+- **`%%writefile` cell:** writes `run_eval_single.py`, which holds `EVAL_MATRIX` and refuses a seed it does not register.
+- **Launcher:** starts two processes, GPU 0 running `template1` and GPU 1 running `template2`, streams their logs into the cell output, and prints `=== Both templates done ===` when both finish. Output lands in `/kaggle/working/`:
+  - `{condition}_seed{seed}_summary_{template}.json`: per-cell accuracies and parse-failure rates
+  - `{condition}_seed{seed}_results_{template}.json`: full per-row outputs, including `raw_output` so results can be re-parsed offline
+  - `{condition}_seed{seed}_partial_{template}.json`: a checkpoint updated after each `(dataset_lang, instruction_lang)` block, kept if the run stops within Kaggle's 12-hour limit
+- **Upload:** uploads the four summary and results JSONs (not the checkpoints or logs) to `phase3/conditions/{condition}/seed{seed}/` as a Hugging Face pull request; nothing is written to `main` directly. A PR opened from Kaggle can land as a draft.
 
-   Output JSONs land in `/kaggle/working/`:
-   - `{condition}_seed{seed}_summary_{template}.json` — per-cell accuracies + parse-failure rates
-   - `{condition}_seed{seed}_results_{template}.json` — full per-row outputs (includes `raw_output` so you can re-parse offline if extractors change)
-   - `{condition}_seed{seed}_partial_{template}.json` — incremental checkpoint (updates after each `(dataset_lang, instruction_lang)` block; survives mid-run crashes within Kaggle's 12h cap)
+**Single-GPU fallback:** with only one T4, replace the launcher cell with `!python /kaggle/working/run_eval_single.py --condition {CONDITION} --seed {SEED} --batch_size 32`. It runs both templates one after the other, roughly twice the wall-clock time.
 
-   > **Single-GPU fallback:** if you only have one T4 (or want simpler live output without the log-streaming thread), replace the launcher cell with `!python /kaggle/working/run_eval_single.py --condition {CONDITION} --seed {SEED} --batch_size 32`. The script loops over both templates serially in one foreground process. Roughly 2× wall-clock vs. the dual-GPU launcher.
-
-6. **Run the upload cell** once the launcher has finished. It uploads the four summary and results JSONs (not the partial checkpoints or logs) to `phase3/conditions/{condition}/seed{seed}/` on `legesher/language-decoded-experiments` as a Hugging Face pull request and prints the PR link; nothing is written to `main` directly. A PR opened from Kaggle can land as a draft. Commit the notebook too if you want the outputs kept on Kaggle.
-
-7. **Repeat for each `(condition, seed)`.** With the seeds in the table above, the full sweep is **29 Kaggle sessions**:
-   - 1 baseline
-   - 3 cond-1-en-5k (seeds 42, 123, 456) + 2 cond-1-en-20k (seeds 42, 123)
-   - 9 cond-2-{zh,es,ur}-5k (3 langs × 3 seeds) + 6 cond-2-{zh,es,ur}-20k (3 langs × 2 seeds)
-   - 2 cond-3-zh-5k (seeds 42, 123)
-   - 6 cond-5-{zh,es,ur}-5k (3 langs × 2 seeds)
-
-   Each further seed adds one session per condition it is run for; see [Running a new seed](#running-a-new-seed).
+</details>
 
 > **Schema note:** if you have cached JSONLs from an earlier version of this pipeline (the PR #37-era `english`/`language` column suffixes), delete `eval_unsloth_artifacts/datasets/*.jsonl` and rerun preprocess before running evaluate. The current schema uses `prompt_{template_id}_{instruction_lang}` columns.
 
@@ -160,7 +164,7 @@ A new seed is any `(condition, seed)` session that is not in the [eval matrix ta
 
 3. **Check the adapter folder name.** The eval loads `tiny-aya-base/{data config}-seed{seed}` (see the [naming rule](#per-condition-eval-matrix)). For condition 5 the folder carries the `-c4ai-aya-expanse-32b` infix. A folder for the right condition and seed under another name shows as `adapter misnamed`; rename it on the LoRA repo rather than changing the template.
 
-4. **Run the session** with [Stage 3](#stage-3--evaluate-2-t4-gpu): attach the same preprocess output the published sessions used, set `CONDITION` and `SEED`, run the launcher, then the upload cell. A smoke run with `N_SAMPLES` first is cheap and catches a missing adapter or cache before the multi-hour run.
+4. **Run the session** with [Stage 3](#stage-3--evaluate-2-t4-gpu): attach the same preprocess output the published sessions used, set `CONDITION` and `SEED`, then **Save & Run All (Commit)**. A smoke run with `N_SAMPLES` first is cheap and catches a missing adapter or cache before the multi-hour run.
 
 5. **Merge the results pull request** on `legesher/language-decoded-experiments` once it carries the four JSONs for both templates.
 
@@ -182,7 +186,7 @@ A new seed is any `(condition, seed)` session that is not in the [eval matrix ta
 
    It is read-only and exits non-zero on a missing session file, a session whose cells, rows, inputs or gold labels differ from the reference seed, reparsed counts that disagree with the results file, or LoRA settings and training steps that differ from the reference adapter. It writes `audit-seed<N>.md` under `--refresh-dir`.
 
-8. **Update this README** when the results are on `main`: add the seed to the condition's row in the [eval matrix table](#per-condition-eval-matrix) and the adapter tree, and recount the sweep in Stage 3 step 7. The table may trail `EVAL_MATRIX` but never list a seed it does not register, and the sweep count must match the table; `test_refresh_seed_results.py` checks both.
+8. **Update this README** when the results are on `main`: add the seed to the condition's row in the [eval matrix table](#per-condition-eval-matrix) and the adapter tree, and recount the sweep in Stage 3. The table may trail `EVAL_MATRIX` but never list a seed it does not register, and the sweep count must match the table; `test_refresh_seed_results.py` checks both.
 
 ## Data Sources
 
