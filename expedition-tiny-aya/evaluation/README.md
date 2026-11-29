@@ -4,11 +4,11 @@ Per-condition benchmark evaluation across 4 dataset languages (en, zh, es, ur) a
 
 ## Contents
 
-- `scripts/preprocess.ipynb` — Loads + caches benchmark datasets and tokenized prompts (publish output as a Kaggle Dataset and attach it to evaluate.ipynb)
-- `scripts/evaluate.ipynb` — Runs the eval suite against a configured `(condition, seed)` (dual-GPU, template-split)
-- `scripts/rescore_xnli.py` — One-time XNLI re-scoring correction script (legacy)
-- `requirements.txt` — Python dependencies
-- `scripts/test_*.py` — Stdlib `unittest` suite for the analysis scripts. Run from the repository root with `python -m unittest discover -s expedition-tiny-aya/evaluation/scripts -p 'test_*.py' -v` (`huggingface_hub` must be installed); CI runs the same command in `.github/workflows/tests.yml`
+- `scripts/preprocess.ipynb`: Loads + caches benchmark datasets and tokenized prompts (attach its saved output to evaluate.ipynb)
+- `scripts/evaluate.ipynb`: Runs the eval suite against a configured `(condition, seed)` (dual-GPU, template-split)
+- `scripts/rescore_xnli.py`: One-time XNLI re-scoring correction script (legacy)
+- `requirements.txt`: Python dependencies
+- `scripts/test_*.py`: Stdlib `unittest` suite for the analysis scripts. Run from the repository root with `HF_HUB_OFFLINE=1 python -m unittest discover -s expedition-tiny-aya/evaluation/scripts -p 'test_*.py' -v` (`huggingface_hub` and `pandas` must be installed); CI runs the same command in `.github/workflows/tests.yml`
 
 Results are stored on HuggingFace, not in this directory.
 
@@ -47,7 +47,7 @@ Every condition is evaluated at three seeds: 42, 123 and 456. The **Adapter on H
 
 **Rule for condition-2/3/5:** instruction language is always English OR the model's trained-on language, regardless of which dataset language we're evaluating against. A condition-2-ur model evaluated on `xnli_zh` gets either English or Urdu instructions, never Chinese — the model wasn't trained to follow Chinese instructions in that condition.
 
-**Adapter locations.** All non-baseline adapters live in one HF repo, `legesher/language-decoded-lora`, organized by base model and condition+seed:
+**Adapter locations.** All non-baseline adapters live in one HF repo, `legesher/language-decoded-lora`, organized by base model and condition+seed. The tree below is the expected layout once every seed is trained; seed-456 folders arrive as their adapters are trained, and the **Adapter on HF** column in the table above shows which are there now:
 
 ```text
 legesher/language-decoded-lora/
@@ -129,7 +129,21 @@ Repeat for each `(condition, seed)`. Every condition runs at seeds 42, 123 and 4
   - `{condition}_seed{seed}_partial_{template}.json`: a checkpoint updated after each `(dataset_lang, instruction_lang)` block, kept if the run stops within Kaggle's 12-hour limit
 - **Upload:** uploads the four summary and results JSONs (not the checkpoints or logs) to `phase3/conditions/{condition}/seed{seed}/` as a Hugging Face pull request; nothing is written to `main` directly. A PR opened from Kaggle can land as a draft.
 
-**Single-GPU fallback:** with only one T4, replace the launcher cell with `!python /kaggle/working/run_eval_single.py --condition {CONDITION} --seed {SEED} --batch_size 32`. It runs both templates one after the other, roughly twice the wall-clock time.
+**Single-GPU fallback:** this applies only when the session has a single T4. The normal 2× T4 run needs none of it: the launcher already passes `--template` and `--n_samples` to each process, so its files are named per template and upload as the pipeline expects.
+
+With one GPU, replace the launcher cell with the cell below, which runs the two templates one after the other (roughly twice the wall-clock time):
+
+```python
+import subprocess
+for template in ("template1", "template2"):
+    cmd = ["python", "/kaggle/working/run_eval_single.py", "--condition", CONDITION,
+           "--seed", str(SEED), "--template", template, "--batch_size", "32"]
+    if N_SAMPLES is not None:
+        cmd += ["--n_samples", str(N_SAMPLES)]
+    subprocess.run(cmd, check=True)
+```
+
+Run each template separately, as above. Called once without `--template`, the script writes `_summary_all.json` and `_results_all.json`, which `refresh_seed_results.py status` does not recognise, so the session never shows as `complete`; leaving out `--n_samples` gives a smoke run full-run file names.
 
 </details>
 
