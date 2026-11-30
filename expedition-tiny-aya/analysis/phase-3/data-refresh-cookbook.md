@@ -28,10 +28,11 @@ python expedition-tiny-aya/evaluation/scripts/refresh_seed_results.py all --prov
 ```
 
 - `--refresh-dir` (default `/tmp/phase3_refresh`, or `$PHASE3_REFRESH_DIR`) holds `status.md`, `status.json`, one `verify_<condition>_seed<N>.md` per new session, the rebuilt `tables/`, `changed_tables.txt` and `last_run_changes.md`.
-- `--provisional` labels sessions (`condition/seedN`, shell wildcards) whose results are not yet final. The label is carried into `cross-seed-variance.tsv` (`provisional` column), `cross-seed-variance-by-condition.md`, the `tables.tex` header and a `% provisional` comment on every table that includes such a session, and the Hugging Face PR descriptions.
+- `--provisional` labels sessions (`condition/seedN`, shell wildcards) whose results are not yet final. The label is carried into `cross-seed-variance.tsv` and `significance.tsv` (`provisional` column), `cross-seed-variance-by-condition.md`, the `tables.tex` header and a `% provisional` comment on every table that includes such a session, and the Hugging Face PR descriptions.
 - The script never merges on Hugging Face. Sessions whose reparsed summaries sit in an open PR are reparsed locally anyway and the PR content is checked cell for cell against that local run.
 - The eval ladder is read from `EVAL_MATRIX` in `evaluate.ipynb`; a seed present on Hugging Face but not registered there is reported as `(unregistered)` and not processed further.
-- It needs `scipy` (for `build_significance.py`) in addition to the packages in step 0.
+- It needs `scipy` (for the per-cell tests in `build_significance.py`) in addition to the packages in step 0.
+- `build_significance.py` reads the per-row `_results_template*.json` file of every session for its paired tests. The first run downloads them from the Hub (about 2 GB, cached by `huggingface_hub`); a session the tables list whose results file is missing stops the build.
 
 ### Audit a finished seed batch
 
@@ -72,10 +73,13 @@ Two more generated tables depend on `vs_baseline_cells.tsv` and are rebuilt from
 
 ```bash
 PHASE3_TABLES_DIR=/tmp/phase3_refresh PHASE3_ANALYSIS_TABLES_DIR=/tmp/phase3_refresh \
-  python expedition-tiny-aya/evaluation/scripts/build_significance.py      # significance.tsv
+  python expedition-tiny-aya/evaluation/scripts/build_significance.py \
+  --provisional '*-20k/seed123' 'condition-3-*/seed123' 'condition-5-*/seed123'   # significance.tsv + significance_paired_runs.tsv
 python expedition-tiny-aya/evaluation/scripts/build_cross_seed_variance.py \
   --cells /tmp/phase3_refresh/vs_baseline_cells.tsv                        # cross-seed-variance.tsv + cross-seed-variance-by-condition.md
 ```
+
+`build_significance.py` pairs every condition run with the baseline run of the same template, item by item, from the per-row results files (downloaded from the Hub on first use, or read from `--results-root`). It stops if a session, a cell, an item, a row's instruction-language or template label, a recomputed accuracy or a parse-failure rate does not match `vs_baseline_cells.tsv`, or if the table states two baselines for one cell, and prints a `note:` line for a `--provisional` pattern that matches no session or a results cell the table does not list (`refresh_seed_results.py` repeats those notes in its list of changes). `--revision` pins both Hub reads to one commit of the dataset. Its docstring says which column supports which kind of claim; [`WHEN_REPORTED_NUMBERS_CHANGE.md`](../WHEN_REPORTED_NUMBERS_CHANGE.md) has the short version.
 
 ## 2. Upload changed TSVs to HF via single-file PR
 

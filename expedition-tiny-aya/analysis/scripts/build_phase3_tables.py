@@ -72,7 +72,7 @@ BENCH_ORDER = ["sib200", "xnli", "csqa", "belebele"]
 # small effects on X-CSQA / Belebele (large n, tight seed σ).
 TYPE4_BOLD_THRESHOLD_FRAC = {
     "sib200":   0.08,  # 8pp — n=204, max seed σ ≈ 4.3pp across 5K conds
-    "xnli":     0.04,  # 4pp — n=2505, max seed σ ≈ 2.0pp
+    "xnli":     0.04,  # 4pp — n=5010, max seed σ ≈ 2.0pp
     "csqa":     0.03,  # 3pp — n=1000, max seed σ ≈ 1.6pp
     "belebele": 0.04,  # 4pp — n=900, max seed σ ≈ 1.9pp
 }

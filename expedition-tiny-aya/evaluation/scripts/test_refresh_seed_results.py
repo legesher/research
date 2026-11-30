@@ -639,5 +639,65 @@ class AuditExitCodeTests(unittest.TestCase):
         self.assertEqual(self._main([]), 2)
 
 
+class BuildWiringTests(unittest.TestCase):
+    """The build step hands its provisional patterns to both scripts that
+    label rows with them. No network: the snapshot and the sub-scripts are
+    replaced, and only the commands the step would run are inspected."""
+
+    def _commands(self, provisional: list[str]) -> dict[str, tuple[str, ...]]:
+        import argparse
+
+        with tempfile.TemporaryDirectory() as d:
+            args = argparse.Namespace(refresh_dir=d, provisional=provisional, upload=False)
+            r = rsr.Refresh(args)
+            seen: dict[str, tuple[str, ...]] = {}
+
+            self.order: list[str] = []
+
+            def fake_run(script, *argv, env=None):
+                seen[Path(script).name] = argv
+                self.order.append(Path(script).name)
+                if Path(script).name == "build_significance.py":
+                    return "Wrote significance.tsv\nnote: provisional pattern 'x/seed9' matches no session in the table\n"
+                return ""
+
+            def fake_diff():
+                self.order.append("_diff_tables")
+                return []
+
+            with mock.patch("huggingface_hub.snapshot_download"), mock.patch.object(r, "_run", side_effect=fake_run), \
+                 mock.patch.object(r, "_diff_tables", side_effect=fake_diff), mock.patch("builtins.print"):
+                r.build()
+            self.changes = list(r.changes)
+        return seen
+
+    def test_provisional_patterns_reach_the_significance_and_the_variance_scripts(self):
+        patterns = ["*-20k/seed123", "condition-3-*/seed123"]
+        seen = self._commands(patterns)
+        for script in ("build_significance.py", "build_cross_seed_variance.py"):
+            with self.subTest(script=script):
+                argv = seen[script]
+                self.assertIn("--provisional", argv)
+                self.assertEqual(sorted(argv[argv.index("--provisional") + 1 :]), sorted(patterns))
+
+    def test_the_significance_table_is_built_before_the_tables_are_diffed(self):
+        # Built after the diff, it would never be compared with main or uploaded.
+        self._commands([])
+        self.assertLess(self.order.index("build_significance.py"), self.order.index("_diff_tables"))
+        self.assertGreater(self.order.index("build_significance.py"), self.order.index("build_vs_baseline.py"))
+
+    def test_notes_from_the_significance_script_are_kept_in_the_run_changes(self):
+        self._commands([])
+        self.assertEqual(
+            [c for c in self.changes if "x/seed9" in c],
+            ["build: significance note: provisional pattern 'x/seed9' matches no session in the table"],
+        )
+
+    def test_no_patterns_means_no_provisional_flag(self):
+        seen = self._commands([])
+        self.assertEqual(seen["build_significance.py"], ())
+        self.assertNotIn("--provisional", seen["build_cross_seed_variance.py"])
+
+
 if __name__ == "__main__":
     unittest.main()

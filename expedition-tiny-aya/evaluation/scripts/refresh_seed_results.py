@@ -842,9 +842,18 @@ class Refresh:
         }
         for script in BUILD_SCRIPTS:
             self._run(SCRIPTS_DIR / script, env=env)
-        self._run(SCRIPTS_DIR / "build_significance.py", env=env)
-        changed = self._diff_tables()
         prov = ["--provisional", *sorted(self.provisional)] if self.provisional else []
+        # Reads the per-row results of every session from the Hub cache for
+        # its paired tests (a one-time download of about 2 GB).
+        significance_log = self._run(SCRIPTS_DIR / "build_significance.py", *prov, env=env)
+        print(significance_log)
+        # Its notes (an unmatched provisional pattern, results cells the
+        # tables do not list) are not errors, so they are carried into the
+        # run's change list where they will be read.
+        for line in significance_log.splitlines():
+            if line.startswith("note: "):
+                self.changes.append("build: significance " + line)
+        changed = self._diff_tables()
         print(self._run(SCRIPTS_DIR / "build_cross_seed_variance.py", "--cells", str(self.tables / "vs_baseline_cells.tsv"), *prov))
         if self.args.upload and changed:
             self._upload_tables(changed, overlaid)
@@ -898,7 +907,8 @@ class Refresh:
         )
         desc = (
             "Regenerated with build_comparison.py, build_vs_baseline.py, build_framework_comparison.py "
-            "and build_significance.py from the per-session summaries on main"
+            "and build_significance.py from the per-session summaries on main (build_significance.py also reads "
+            "the per-row results files)"
             + (f" plus the reparsed summaries for {', '.join(sessions)} (open PRs on this repo)" if sessions else "")
             + f". Files: {', '.join(names)}. The analysis tables and figures in the research repo cite these views."
             + prov
