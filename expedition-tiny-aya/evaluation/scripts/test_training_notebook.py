@@ -219,9 +219,11 @@ class TrainingUploadTests(unittest.TestCase):
         self.assertEqual(
             {ast.literal_eval(k) for k in env_dicts[0].keys if k is not None}, {"python", "cuda", "gpu", "packages"}
         )
-        packages = ast.literal_eval(self.names["ENV_PACKAGES"])
+        packages = [*ast.literal_eval(self.names["PINNED_PACKAGES"]), *ast.literal_eval(self.names["IMAGE_PACKAGES"])]
         for pkg in ("unsloth", "transformers", "trl", "peft", "torch"):
             self.assertIn(pkg, packages)
+        loop = next(n for n in ast.walk(self.funcs["package_versions"]) if isinstance(n, ast.For))
+        self.assertEqual(ast.unparse(loop.iter), "[*PINNED_PACKAGES, *IMAGE_PACKAGES]")
 
 
 if __name__ == "__main__":

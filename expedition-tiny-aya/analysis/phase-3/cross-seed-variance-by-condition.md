@@ -68,18 +68,18 @@ Seeds: 42, 123, 456 (n = 3). Target language: es.
 
 ## condition-2-ur-20k
 
-Seeds: 42, 123 (n = 2). Target language: ur.
+Seeds: 42, 123, 456 (n = 3). Target language: ur.
 
 | Cell | n_seeds (seeds) | per-seed | statistic |
 |---|---|---|---|
-| SIB-200 instr=ur aggregate | 2 (42, 123) | -1.72 / +0.12* | mean -0.80, range -1.72 to +0.12 |
-| SIB-200 ur x ur diagonal | 2 (42, 123) | -25.24 / -24.27* | mean -24.75, range -25.24 to -24.27 |
-| XNLI instr=ur aggregate | 2 (42, 123) | +5.31 / +6.75* | mean +6.03, range +5.31 to +6.75 |
-| XNLI ur x ur diagonal | 2 (42, 123) | +3.46 / +3.92* | mean +3.69, range +3.46 to +3.92 |
-| X-CSQA instr=ur aggregate | 2 (42, 123) | +0.75 / -0.26* | mean +0.24, range -0.26 to +0.75 |
-| X-CSQA ur x ur diagonal | 2 (42, 123) | -5.15 / -6.95* | mean -6.05, range -6.95 to -5.15 |
-| Belebele instr=ur aggregate | 2 (42, 123) | +2.60 / +2.53* | mean +2.56, range +2.53 to +2.60 |
-| Belebele ur x ur diagonal | 2 (42, 123) | -3.39 / -5.45* | mean -4.42, range -5.45 to -3.39 |
+| SIB-200 instr=ur aggregate | 3 (42, 123, 456) | -1.72 / +0.12* / -0.43 | -0.67 +/- 0.94 |
+| SIB-200 ur x ur diagonal | 3 (42, 123, 456) | -25.24 / -24.27* / -22.80 | -24.10 +/- 1.23 |
+| XNLI instr=ur aggregate | 3 (42, 123, 456) | +5.31 / +6.75* / +4.03 | +5.36 +/- 1.36 |
+| XNLI ur x ur diagonal | 3 (42, 123, 456) | +3.46 / +3.92* / +2.59 | +3.33 +/- 0.68 |
+| X-CSQA instr=ur aggregate | 3 (42, 123, 456) | +0.75 / -0.26* / -0.87 | -0.13 +/- 0.82 |
+| X-CSQA ur x ur diagonal | 3 (42, 123, 456) | -5.15 / -6.95* / -7.25 | -6.45 +/- 1.14 |
+| Belebele instr=ur aggregate | 3 (42, 123, 456) | +2.60 / +2.53* / +1.10 | +2.07 +/- 0.85 |
+| Belebele ur x ur diagonal | 3 (42, 123, 456) | -3.39 / -5.45* / -8.12 | -5.65 +/- 2.37 |
 
 ## condition-2-ur-5k
 
@@ -98,18 +98,18 @@ Seeds: 42, 123, 456 (n = 3). Target language: ur.
 
 ## condition-2-zh-20k
 
-Seeds: 42, 123 (n = 2). Target language: zh.
+Seeds: 42, 123, 456 (n = 3). Target language: zh.
 
 | Cell | n_seeds (seeds) | per-seed | statistic |
 |---|---|---|---|
-| SIB-200 instr=zh aggregate | 2 (42, 123) | +0.92 / +1.47* | mean +1.19, range +0.92 to +1.47 |
-| SIB-200 zh x zh diagonal | 2 (42, 123) | +0.25 / +0.24* | mean +0.25, range +0.24 to +0.25 |
-| XNLI instr=zh aggregate | 2 (42, 123) | +4.43 / +5.20* | mean +4.81, range +4.43 to +5.20 |
-| XNLI zh x zh diagonal | 2 (42, 123) | +6.24 / +6.97* | mean +6.60, range +6.24 to +6.97 |
-| X-CSQA instr=zh aggregate | 2 (42, 123) | +1.71 / +1.06* | mean +1.39, range +1.06 to +1.71 |
-| X-CSQA zh x zh diagonal | 2 (42, 123) | +0.75 / +0.80* | mean +0.78, range +0.75 to +0.80 |
-| Belebele instr=zh aggregate | 2 (42, 123) | +1.26 / +0.85* | mean +1.06, range +0.85 to +1.26 |
-| Belebele zh x zh diagonal | 2 (42, 123) | +0.61 / +0.27* | mean +0.44, range +0.27 to +0.61 |
+| SIB-200 instr=zh aggregate | 3 (42, 123, 456) | +0.92 / +1.47* / +2.39 | +1.59 +/- 0.74 |
+| SIB-200 zh x zh diagonal | 3 (42, 123, 456) | +0.25 / +0.24* / +1.23 | +0.57 +/- 0.57 |
+| XNLI instr=zh aggregate | 3 (42, 123, 456) | +4.43 / +5.20* / +4.68 | +4.77 +/- 0.39 |
+| XNLI zh x zh diagonal | 3 (42, 123, 456) | +6.24 / +6.97* / +7.26 | +6.82 +/- 0.53 |
+| X-CSQA instr=zh aggregate | 3 (42, 123, 456) | +1.71 / +1.06* / +1.50 | +1.43 +/- 0.33 |
+| X-CSQA zh x zh diagonal | 3 (42, 123, 456) | +0.75 / +0.80* / +1.15 | +0.90 +/- 0.22 |
+| Belebele instr=zh aggregate | 3 (42, 123, 456) | +1.26 / +0.85* / +0.58 | +0.90 +/- 0.34 |
+| Belebele zh x zh diagonal | 3 (42, 123, 456) | +0.61 / +0.27* / +0.11 | +0.33 +/- 0.26 |
 
 ## condition-2-zh-5k
 
@@ -128,18 +128,18 @@ Seeds: 42, 123, 456 (n = 3). Target language: zh.
 
 ## condition-3-zh-5k
 
-Seeds: 42, 123 (n = 2). Target language: zh.
+Seeds: 42, 123, 456 (n = 3). Target language: zh.
 
 | Cell | n_seeds (seeds) | per-seed | statistic |
 |---|---|---|---|
-| SIB-200 instr=zh aggregate | 2 (42, 123) | +0.98 / +1.59* | mean +1.29, range +0.98 to +1.59 |
-| SIB-200 zh x zh diagonal | 2 (42, 123) | +0.24 / +0.49* | mean +0.37, range +0.24 to +0.49 |
-| XNLI instr=zh aggregate | 2 (42, 123) | +3.26 / +3.64* | mean +3.45, range +3.26 to +3.64 |
-| XNLI zh x zh diagonal | 2 (42, 123) | +2.85 / +3.72* | mean +3.28, range +2.85 to +3.72 |
-| X-CSQA instr=zh aggregate | 2 (42, 123) | +0.71 / +1.22* | mean +0.97, range +0.71 to +1.22 |
-| X-CSQA zh x zh diagonal | 2 (42, 123) | -0.15 / +0.35* | mean +0.10, range -0.15 to +0.35 |
-| Belebele instr=zh aggregate | 2 (42, 123) | +0.96 / +1.15* | mean +1.06, range +0.96 to +1.15 |
-| Belebele zh x zh diagonal | 2 (42, 123) | +0.67 / +0.11* | mean +0.39, range +0.11 to +0.67 |
+| SIB-200 instr=zh aggregate | 3 (42, 123, 456) | +0.98 / +1.59* / +3.06 | +1.88 +/- 1.07 |
+| SIB-200 zh x zh diagonal | 3 (42, 123, 456) | +0.24 / +0.49* / +2.45 | +1.06 +/- 1.21 |
+| XNLI instr=zh aggregate | 3 (42, 123, 456) | +3.26 / +3.64* / +3.82 | +3.57 +/- 0.29 |
+| XNLI zh x zh diagonal | 3 (42, 123, 456) | +2.85 / +3.72* / +4.18 | +3.58 +/- 0.68 |
+| X-CSQA instr=zh aggregate | 3 (42, 123, 456) | +0.71 / +1.22* / +1.43 | +1.12 +/- 0.37 |
+| X-CSQA zh x zh diagonal | 3 (42, 123, 456) | -0.15 / +0.35* / +0.45 | +0.22 +/- 0.32 |
+| Belebele instr=zh aggregate | 3 (42, 123, 456) | +0.96 / +1.15* / +1.00 | +1.04 +/- 0.10 |
+| Belebele zh x zh diagonal | 3 (42, 123, 456) | +0.67 / +0.11* / +0.45 | +0.41 +/- 0.28 |
 
 ## condition-5-es-5k
 
