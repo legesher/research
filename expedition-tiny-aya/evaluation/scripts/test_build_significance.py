@@ -623,6 +623,73 @@ class ItemJoinTests(TempRoot):
         with self.assertRaisesRegex(ValueError, r"baseline/seednone.*0\.5.*0\.75"):
             paired(fx, cells)
 
+    def test_baseline_values_that_differ_between_rows_of_one_cell_raise(self):
+        # Two conditions share the cell. The baseline run is checked against
+        # the table once per cell, so every row of the cell has to state the
+        # same baseline; the row that disagrees here is not the first one.
+        cell = ("sib200", "ur", "ur")
+        fx = Fixture(
+            self.root,
+            {
+                (*BASE, 1, *cell): _first(6, self.N),
+                ("condition-2-ur-5k", "42", 1, *cell): _first(8, self.N),
+                ("condition-5-ur-5k", "42", 1, *cell): _first(7, self.N),
+            },
+        )
+        cells = fx.cells().assign(baseline_pf_rep=0.0)
+        self.assertEqual(len(paired(fx, cells)[0]), 2)
+        last = cells.index[-1]
+        self.assertEqual(cells.loc[last, "condition"], "condition-5-ur-5k")
+        for col, value in (("baseline_rep", 0.75), ("baseline_pf_rep", 0.25), ("baseline_rep", float("nan"))):
+            with self.subTest(column=col, value=value):
+                wrong = cells.copy()
+                wrong.loc[last, col] = value
+                with self.assertRaisesRegex(
+                    ValueError, rf"more than one {col} for template1_sib200_data=ur_instr=ur.*{value}"
+                ):
+                    paired(fx, wrong)
+
+    def test_rows_labelled_with_another_instruction_language_raise(self):
+        # Cells that share a data language carry the same items, so the
+        # item join cannot tell them apart; the rows' own labels can.
+        fx = self._fixture()
+
+        def relabel(items, body):
+            for row in items:
+                row["instruction_lang"] = "en"
+
+        self._rewrite(fx, "condition-2-ur-5k", "42", relabel)
+        with self.assertRaisesRegex(
+            sig.ItemJoinError,
+            r"condition-2-ur-5k/seed42 template1_sib200_data=ur_instr=ur: row 0 is labelled instruction_lang='en'",
+        ):
+            paired(fx)
+
+    def test_a_row_labelled_with_another_template_raises(self):
+        fx = self._fixture()
+
+        def relabel(items, body):
+            items[-1]["template"] = "template2"
+
+        self._rewrite(fx, *BASE, relabel)
+        with self.assertRaisesRegex(
+            sig.ItemJoinError,
+            rf"baseline/seednone template1_sib200_data=ur_instr=ur: row {self.N - 1} is labelled template='template2'",
+        ):
+            paired(fx)
+
+    def test_a_row_without_its_cell_labels_raises(self):
+        for field in ("instruction_lang", "template"):
+            with self.subTest(field=field):
+                fx = self._fixture()
+
+                def drop(items, body, field=field):
+                    del items[3][field]
+
+                self._rewrite(fx, "condition-2-ur-5k", "42", drop)
+                with self.assertRaisesRegex(sig.ItemJoinError, rf"row 3 is labelled {field}=None"):
+                    paired(fx)
+
     def test_an_item_count_that_differs_from_the_benchmark_size_raises(self):
         fx = self._fixture()
         with self.assertRaisesRegex(ValueError, r"sib200.*12 items.*204"):
@@ -844,6 +911,22 @@ class PairedCellTests(TempRoot):
         }
         row = one(paired(Fixture(self.root, outcomes))[0], condition=self.COND)
         self.assertEqual((row["mcnemar_n_sig_05"], row["mcnemar_n_sig_05_against"]), (2, 0))
+
+    def test_significant_runs_under_a_pooled_delta_of_exactly_zero_count_as_against_it(self):
+        # Template 1 gains 30 of 100 items and template 2 loses 30. Each run
+        # is significant on its own and the pooled delta is exactly zero, so
+        # there is no direction to agree with: both runs count against.
+        cell = ("belebele", "ur", "ur")
+        outcomes = {
+            (*BASE, 1, *cell): _first(50, 100),
+            (*BASE, 2, *cell): _first(50, 100),
+            (self.COND, "42", 1, *cell): _first(80, 100),
+            (self.COND, "42", 2, *cell): _first(20, 100),
+        }
+        row = one(paired(Fixture(self.root, outcomes))[0], condition=self.COND)
+        self.assertEqual(row["paired_delta_pp"], 0.0)
+        self.assertEqual((row["mcnemar_n_sig_05"], row["mcnemar_n_sig_05_against"]), (0, 2))
+        self.assertEqual(row["template_signs_agree"], "no")
 
     def test_a_seed_whose_templates_cancel_exactly_does_not_count_as_agreeing(self):
         # Seed 42 gains 5 items under template 1 and loses 5 under template 2:

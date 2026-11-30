@@ -32,7 +32,7 @@ python expedition-tiny-aya/evaluation/scripts/refresh_seed_results.py all --prov
 - The script never merges on Hugging Face. Sessions whose reparsed summaries sit in an open PR are reparsed locally anyway and the PR content is checked cell for cell against that local run.
 - The eval ladder is read from `EVAL_MATRIX` in `evaluate.ipynb`; a seed present on Hugging Face but not registered there is reported as `(unregistered)` and not processed further.
 - It needs `scipy` (for the per-cell tests in `build_significance.py`) in addition to the packages in step 0.
-- `build_significance.py` reads the per-row `_results_template*.json` file of every session for its paired tests. The first run downloads them from the Hub (about 1.9 GB, cached by `huggingface_hub`); a session the tables list whose results file is missing stops the build.
+- `build_significance.py` reads the per-row `_results_template*.json` file of every session for its paired tests. The first run downloads them from the Hub (about 2 GB, cached by `huggingface_hub`); a session the tables list whose results file is missing stops the build.
 
 ### Audit a finished seed batch
 
@@ -79,7 +79,7 @@ python expedition-tiny-aya/evaluation/scripts/build_cross_seed_variance.py \
   --cells /tmp/phase3_refresh/vs_baseline_cells.tsv                        # cross-seed-variance.tsv + cross-seed-variance-by-condition.md
 ```
 
-`build_significance.py` pairs every condition run with the baseline run of the same template, item by item, from the per-row results files (downloaded from the Hub on first use, or read from `--results-root`). It stops if a session, a cell, an item, a recomputed accuracy or a parse-failure rate does not match `vs_baseline_cells.tsv`, and prints a `note:` line for a `--provisional` pattern that matches no session or a results cell the table does not list (`refresh_seed_results.py` repeats those notes in its list of changes). `--revision` pins both Hub reads to one commit of the dataset. Its docstring says which column supports which kind of claim; [`WHEN_REPORTED_NUMBERS_CHANGE.md`](../WHEN_REPORTED_NUMBERS_CHANGE.md) has the short version.
+`build_significance.py` pairs every condition run with the baseline run of the same template, item by item, from the per-row results files (downloaded from the Hub on first use, or read from `--results-root`). It stops if a session, a cell, an item, a row's instruction-language or template label, a recomputed accuracy or a parse-failure rate does not match `vs_baseline_cells.tsv`, or if the table states two baselines for one cell, and prints a `note:` line for a `--provisional` pattern that matches no session or a results cell the table does not list (`refresh_seed_results.py` repeats those notes in its list of changes). `--revision` pins both Hub reads to one commit of the dataset. Its docstring says which column supports which kind of claim; [`WHEN_REPORTED_NUMBERS_CHANGE.md`](../WHEN_REPORTED_NUMBERS_CHANGE.md) has the short version.
 
 ## 2. Upload changed TSVs to HF via single-file PR
 

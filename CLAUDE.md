@@ -33,7 +33,7 @@ HF_HUB_OFFLINE=1 python3 -m unittest discover -s expedition-tiny-aya/evaluation/
 
 Summary lines to expect (count as of 2026-11-30; it grows, it never shrinks):
 
-- `Ran 351 tests in 2.8s` then `OK`
+- `Ran 356 tests in 3.0s` then `OK`
 
 `.github/workflows/tests.yml` runs the same command on Python 3.12 with `HF_HUB_OFFLINE: "1"` set
 for the job; Python 3.14 also passes locally.

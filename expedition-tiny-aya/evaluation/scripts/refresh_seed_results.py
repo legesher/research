@@ -844,7 +844,7 @@ class Refresh:
             self._run(SCRIPTS_DIR / script, env=env)
         prov = ["--provisional", *sorted(self.provisional)] if self.provisional else []
         # Reads the per-row results of every session from the Hub cache for
-        # its paired tests (a one-time download of about 1.9 GB).
+        # its paired tests (a one-time download of about 2 GB).
         significance_log = self._run(SCRIPTS_DIR / "build_significance.py", *prov, env=env)
         print(significance_log)
         # Its notes (an unmatched provisional pattern, results cells the
