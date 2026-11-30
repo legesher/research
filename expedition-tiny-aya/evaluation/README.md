@@ -85,8 +85,8 @@ Every evaluation session reads the same input: the benchmark rows, the prompts b
 
 | | |
 | --- | --- |
-| Where | [`legesher/language-decoded-experiments`](https://huggingface.co/datasets/legesher/language-decoded-experiments/tree/f2884c49afbe4954af0a2e516e5a8dc696d22d36/phase3/eval-cache), folder `phase3/eval-cache/` |
-| Revision | `f2884c49afbe4954af0a2e516e5a8dc696d22d36` |
+| Where | [`legesher/language-decoded-experiments`](https://huggingface.co/datasets/legesher/language-decoded-experiments/tree/97bf32ed12bc6dff096f3427a0c078a5c49ed1e3/phase3/eval-cache), folder `phase3/eval-cache/` |
+| Revision | `97bf32ed12bc6dff096f3427a0c078a5c49ed1e3` |
 | Files | 16 JSONL files, one per benchmark and dataset language (`xnli_en.jsonl` ... `belebele_ur.jsonl`), about 305 MB in total, plus `cache_manifest.json` with the SHA-256 of each file |
 | Per row | The benchmark's own fields, the normalised `gold` label, and for each of the two templates and four instruction languages a `prompt_*`, `input_ids_*` and `attention_mask_*` column |
 
@@ -98,7 +98,7 @@ Every evaluation session reads the same input: the benchmark rows, the prompts b
 
 ```sh
 hf download legesher/language-decoded-experiments --repo-type dataset \
-  --revision f2884c49afbe4954af0a2e516e5a8dc696d22d36 \
+  --revision 97bf32ed12bc6dff096f3427a0c078a5c49ed1e3 \
   --include "phase3/eval-cache/*" --local-dir ./language-decoded-experiments
 ```
 
@@ -111,7 +111,7 @@ from huggingface_hub import snapshot_download
 snapshot = snapshot_download(
     repo_id="legesher/language-decoded-experiments",
     repo_type="dataset",
-    revision="f2884c49afbe4954af0a2e516e5a8dc696d22d36",
+    revision="97bf32ed12bc6dff096f3427a0c078a5c49ed1e3",
     allow_patterns=["phase3/eval-cache/*"],
 )
 cache_dir = Path(snapshot) / "phase3" / "eval-cache"
