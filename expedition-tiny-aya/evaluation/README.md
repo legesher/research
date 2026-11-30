@@ -7,7 +7,7 @@ Per-condition benchmark evaluation across 4 dataset languages (en, zh, es, ur) a
 - `scripts/preprocess.ipynb`: Builds the input cache (benchmark rows, prompts and their token ids). The cache every session reads is published on Hugging Face, so this notebook is not part of a normal run; see [Input cache](#input-cache)
 - `scripts/evaluate.ipynb`: Runs the eval suite against a configured `(condition, seed)` (dual-GPU, template-split)
 - `scripts/rescore_xnli.py`: One-time XNLI re-scoring correction script (legacy)
-- `requirements.txt`: Python dependencies
+- `requirements.txt`: Python dependencies of the analysis scripts. The notebooks pin their own, see [Pinned environment](#pinned-environment)
 - `scripts/test_*.py`: Stdlib `unittest` suite for the analysis scripts. Run from the repository root with `HF_HUB_OFFLINE=1 python -m unittest discover -s expedition-tiny-aya/evaluation/scripts -p 'test_*.py' -v` (`huggingface_hub` and `pandas` must be installed); CI runs the same command in `.github/workflows/tests.yml`
 
 Results are stored on HuggingFace, not in this directory.
@@ -117,7 +117,7 @@ snapshot = snapshot_download(
 cache_dir = Path(snapshot) / "phase3" / "eval-cache"
 ```
 
-**Using it outside the notebook.** `run_eval_single.py` reads the folder named by `KAGGLE_DATASET_INPUT_DIR`, so point that variable at the downloaded `phase3/eval-cache` folder. Each file is JSON Lines:
+**Using it outside the notebook.** Each file is JSON Lines, one row per benchmark item, so any evaluation code can read the prompts or the token ids directly. `run_eval_single.py` itself reads the folder named by `KAGGLE_DATASET_INPUT_DIR`; it also reads its Hugging Face token from Kaggle Secrets, so it runs on Kaggle as written.
 
 ```python
 import pandas as pd
@@ -133,7 +133,7 @@ rows.loc[0, "gold"]                    # the expected answer
 <details>
 <summary>Rebuilding the cache (not part of a normal run)</summary>
 
-`preprocess.ipynb` is the code that built the cache. It fixes the package versions and the base-model revision, refuses to write a cache whose token ids differ from the published one, and writes `cache_manifest.json` next to the 16 files. Rebuild only when the notebook itself has to change (a new benchmark or prompt); then publish the new folder, update `EVAL_CACHE_REVISION` and `EVAL_CACHE_SHA256` in `evaluate.ipynb` and the revision in this section, and re-evaluate every session that will be compared with the new ones.
+`preprocess.ipynb` is the code that built the cache. It fixes the package versions and the base-model revision, checks the token ids of one known row against the published cache before it tokenizes the rest, and writes `cache_manifest.json` next to the 16 files. That one-row check catches a tokenizer that behaves differently; the full check is the per-file SHA-256 in `evaluate.ipynb`. Rebuild only when the notebook itself has to change (a new benchmark or prompt); then publish the new folder, update `EVAL_CACHE_REVISION` and `EVAL_CACHE_SHA256` in `evaluate.ipynb` and the revision in this section, and re-evaluate every session that will be compared with the new ones.
 
 1. Create a Kaggle Notebook from `scripts/preprocess.ipynb`, set the accelerator to CPU, turn **Internet on** (the notebook downloads the benchmarks from Hugging Face), and add `HF_TOKEN` to Kaggle Secrets.
 2. **Save Version** → **Save & Run All (Commit)**. The output is under `eval_unsloth_artifacts/datasets/` in the saved version.
@@ -144,26 +144,24 @@ rows.loc[0, "gold"]                    # the expected answer
 
 One Kaggle session per `(condition, seed)`. The notebook downloads its own input (see [Input cache](#input-cache)), so the only things to set are the accelerator, the internet switch, the `HF_TOKEN` secret, and the two values in the first cell.
 
-
 ### Pinned environment
 
-The three notebooks (`preprocess.ipynb`, `evaluate.ipynb`, and `qlora.ipynb` under `training/scripts/`) install exact package versions, with no `-U`, and check them before doing any work:
+The three notebooks (`preprocess.ipynb`, `evaluate.ipynb`, and `qlora.ipynb` under `training/scripts/`) install exact package versions, with no `-U`, and compare them with what is installed:
 
-- `PINNED_PACKAGES` in each notebook lists the versions its install line installs. `IMAGE_PACKAGES` lists the versions expected from the Kaggle image (torch, which the install line does not touch).
-- `check_environment()` compares both lists with what is installed and stops the run within seconds, naming each package that differs.
-- If a package that comes with the Kaggle image has moved, pin the notebook to its original environment in the Kaggle notebook settings.
+- `PINNED_PACKAGES` in each notebook lists the versions its install line installs. `IMAGE_PACKAGES` lists the versions expected from the Kaggle image, which the install line does not touch (torch for evaluation and training, pandas for preprocess).
+- `check_environment()` compares both lists with what is installed and raises, naming each package that differs. In `preprocess.ipynb` it runs before anything is downloaded. In `evaluate.ipynb` it runs at the start of each of the two evaluation processes, before the model is downloaded: both exit within seconds and no result file is written, but the notebook itself goes on to its last cell, so read the log. In `qlora.ipynb` it runs at the start of `train.py`, after the corpus has been tokenized and before training.
+- A Kaggle notebook keeps the image it was created on (Session options, Environment, **Pin to original environment**). A notebook created after Kaggle's image has moved gets the newer image and fails the check on `IMAGE_PACKAGES`. Run the session in a notebook that was created on the pinned image (copy one, rather than creating a new one), or change the pin as described next.
 - To change a pin, edit the install line and `PINNED_PACKAGES` together (`test_notebook_run_settings.py` fails if they disagree), then run a smoke session of one published adapter (`N_SAMPLES = 50`) and compare it with `compare_stack_drift.py`. Keep the new pin only if the report says no drift; otherwise the sessions on the old pin have to be re-evaluated before they are compared with new ones.
 
 Every `_summary_*.json`, `_results_*.json` and checkpoint file the evaluation writes carries a `provenance` block:
 
 | Key | Holds |
 | --- | --- |
-| `environment` | Python version, CUDA version, GPU name, and the installed version of every package in `PINNED_PACKAGES` and `IMAGE_PACKAGES` |
+| `environment` | Python version, CUDA version, GPU name, the Kaggle image (`KAGGLE_DOCKER_IMAGE`, `null` outside Kaggle), and the installed version of every package in `PINNED_PACKAGES` and `IMAGE_PACKAGES` |
 | `eval_cache` | The cache path (it contains the dataset revision), the SHA-256 and size of each cache file the session read, and the cache's `cache_manifest.json` |
-| `model` | The repository, the adapter subfolder, and the local path the weights were loaded from (it contains the snapshot commit) |
+| `model` | The repository, the adapter subfolder, the local path the adapter was loaded from (it contains the adapter repository's commit; for `baseline` it is the base model's repository id), the base model's repository, and the commit of its default branch when the session ran. The base model is not loaded from a fixed revision. |
 
 Sessions published before the block existed do not have it.
-
 
 ### Evaluate (2× T4 GPU)
 
@@ -179,8 +177,8 @@ Repeat for every `(condition, seed)` in the [eval matrix table](#per-condition-e
 <summary>What each cell does (for troubleshooting a failed run)</summary>
 
 - **Picker (first cell):** holds `CONDITION`, `SEED` and `N_SAMPLES`. It raises until `CONDITION` and `SEED` are set, so an unedited notebook stops before installing anything. Smoke runs (`N_SAMPLES` set) write files with a `_smoke{N}` infix and upload to `phase3/smoke/`, so they never overwrite a full run.
-- **Session setup:** downloads `phase3/eval-cache/` from `legesher/language-decoded-experiments` at the fixed revision, checks the SHA-256 of all 16 files, and sets `KAGGLE_DATASET_INPUT_DIR`. `The input cache at ... is not the expected one` lists the files that are missing or differ; a failed download usually means Internet is off.
 - **Install cell:** installs the pinned versions. See [Pinned environment](#pinned-environment).
+- **Session setup:** downloads `phase3/eval-cache/` from `legesher/language-decoded-experiments` at the fixed revision, checks the SHA-256 of all 16 files, and sets `KAGGLE_DATASET_INPUT_DIR`. `The input cache at ... is not the expected one` lists the files that are missing or differ; a failed download usually means Internet is off.
 - **`%%writefile` cell:** writes `run_eval_single.py`, which holds `EVAL_MATRIX` and refuses a seed it does not register. Before it downloads the model it runs two checks, each of which fails within seconds: `The installed packages differ from the pinned evaluation environment` lists the packages that are not at their pinned version, and `The attached input cache is not the one the published sessions read` means `KAGGLE_DATASET_INPUT_DIR` points at some other cache than the one the session-setup cell downloads.
 - **Launcher:** starts two processes, GPU 0 running `template1` and GPU 1 running `template2`, streams their logs into the cell output, and prints `=== Both templates done ===` when both finish. Output lands in `/kaggle/working/`:
   - `{condition}_seed{seed}_summary_{template}.json`: per-cell accuracies and parse-failure rates
@@ -233,7 +231,7 @@ This covers every `(condition, seed)` session in the [eval matrix table](#per-co
 
 3. **Check the adapter folder name.** The eval loads `tiny-aya-base/{data config}-seed{seed}` (see the [naming rule](#per-condition-eval-matrix)). For condition 5 the folder carries the `-c4ai-aya-expanse-32b` infix. A folder for the right condition and seed under another name shows as `adapter misnamed`; rename it on the LoRA repo rather than changing the template.
 
-4. **Run the session** with [Stage 2](#evaluate-2-t4-gpu): set `CONDITION` and `SEED`, then **Save & Run All (Commit)**. A smoke run with `N_SAMPLES` first is cheap and catches a missing adapter or cache before the multi-hour run.
+4. **Run the session** as in [Evaluate](#evaluate-2-t4-gpu): set `CONDITION` and `SEED`, then **Save & Run All (Commit)**. A smoke run with `N_SAMPLES` first is cheap and catches a missing adapter or cache before the multi-hour run.
 
 5. **Merge the results pull request** on `legesher/language-decoded-experiments` once it carries the four JSONs for both templates.
 
@@ -255,7 +253,7 @@ This covers every `(condition, seed)` session in the [eval matrix table](#per-co
 
    It is read-only and exits non-zero on a missing session file, a session whose cells, rows, inputs or gold labels differ from the reference seed, reparsed counts that disagree with the results file, or LoRA settings and training steps that differ from the reference adapter. It writes `audit-seed<N>.md` under `--refresh-dir`.
 
-8. **Update this README only when adding a seed beyond the three.** The [eval matrix table](#per-condition-eval-matrix) already links every adapter and results folder for seeds 42, 123 and 456, and each link starts working as its run lands. For a further seed, add it to the **Seeds** column and its two links in every row it is registered for, add it to the adapter tree, and recount the sweep in Stage 2. The table never lists a seed `EVAL_MATRIX` does not register, and the sweep count must match the table; `test_refresh_seed_results.py` checks both.
+8. **Update this README only when adding a seed beyond the three.** The [eval matrix table](#per-condition-eval-matrix) already links every adapter and results folder for seeds 42, 123 and 456, and each link starts working as its run lands. For a further seed, add it to the **Seeds** column and its two links in every row it is registered for, add it to the adapter tree, and recount the sweep in [Evaluate](#evaluate-2-t4-gpu). The table never lists a seed `EVAL_MATRIX` does not register, and the sweep count must match the table; `test_refresh_seed_results.py` checks both.
 
 ## Data Sources
 

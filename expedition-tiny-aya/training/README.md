@@ -25,7 +25,7 @@ for seed in "${SEEDS[@]}"; do
 done
 ```
 
-The install cell installs exact package versions, with no `-U`. `train.py` holds the same list (`PINNED_PACKAGES`, plus `IMAGE_PACKAGES` for torch, which comes with the Kaggle image) and `check_environment()` stops the run before training if an installed version differs. The versions are recorded in `training_metrics.json` with each adapter. See [Pinned environment](../evaluation/README.md#pinned-environment) for how to change a pin.
+The install cell installs exact package versions, with no `-U`. `train.py` holds the same list (`PINNED_PACKAGES`, plus `IMAGE_PACKAGES` for torch, which comes with the Kaggle image) and `check_environment()` at the start of `train.py` stops the run before training if an installed version differs (the corpus has already been tokenized by then). The versions are recorded in `training_metrics.json` with each adapter. See [Pinned environment](../evaluation/README.md#pinned-environment) for how to change a pin.
 
 ## Configuration
 

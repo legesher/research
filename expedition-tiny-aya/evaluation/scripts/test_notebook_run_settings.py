@@ -28,6 +28,7 @@ import json
 import os
 import platform
 import re
+import runpy
 import sys
 import tempfile
 import types
@@ -110,7 +111,7 @@ class RunSettingsTests(unittest.TestCase):
 INSTALL_RE = re.compile(r"^\s*[!%]?\s*(?:python3?\s+-m\s+)?pip3?\s+install\b(?P<args>.*)$")
 EXACT_PIN_RE = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[0-9][0-9A-Za-z.+!-]*)$")
 UPGRADE_FLAGS = {"-U", "--upgrade", "--pre", "--upgrade-strategy"}
-# What the ticket for the pin asked every result to record.
+# The packages whose versions every result file has to state.
 RECORDED_PACKAGES = {
     "torch", "transformers", "unsloth", "unsloth_zoo", "peft", "bitsandbytes",
     "accelerate", "datasets", "huggingface_hub",
@@ -374,22 +375,47 @@ class EvaluationProvenanceTests(unittest.TestCase):
             body = ("\n".join(UNICODE_OUTPUTS[: i + 2]) + "\n").encode("utf-8")
             (cache / f"{name}.jsonl").write_bytes(body)
             contents[f"{name}.jsonl"] = body
+        self.assertEqual({n.split("_")[0] for n in contents}, set(_literal(self.src, "BENCHMARKS")))
         (cache / "xnli_en.jsonl").write_bytes(b"not read by this session\n")
         pinned, image = _literal(self.src, "PINNED_PACKAGES"), _literal(self.src, "IMAGE_PACKAGES")
+        hub = types.ModuleType("huggingface_hub")
+        asked = []
+
+        class HfApi:
+            def __init__(self, token=None):
+                asked.append(token)
+
+            def model_info(self, repo):
+                asked.append(repo)
+                if repo == "missing/repo":
+                    raise OSError("offline")
+                return types.SimpleNamespace(sha="c" * 40)
+
+        hub.HfApi = HfApi
         torch = types.SimpleNamespace(
             version=types.SimpleNamespace(cuda="13.0"),
             cuda=types.SimpleNamespace(get_device_name=lambda index: "Tesla T4"),
         )
         ns = self._namespace(
-            "package_versions", "environment", "file_sha256", "eval_cache_provenance", "provenance",
-            PINNED_PACKAGES=pinned, IMAGE_PACKAGES=image, torch=torch,
+            "package_versions", "environment", "base_model_revision", "file_sha256", "eval_cache_provenance", "provenance",
+            PINNED_PACKAGES=pinned, IMAGE_PACKAGES=image, torch=torch, os=os,
             importlib=types.SimpleNamespace(metadata=_Versions({**pinned, **image})),
-            BENCHMARKS=["xnli", "csqa", "sib200", "belebele"], DATASET_INPUT_DIR=cache,
+            BENCHMARKS=_literal(self.src, "BENCHMARKS"), DATASET_INPUT_DIR=cache,
             ADAPTER_REPO="legesher/language-decoded-lora", ADAPTER_SUBFOLDER="tiny-aya-base/condition-2-ur-5k-seed42",
+            BASE_MODEL_REPO="CohereLabs/tiny-aya-base", token="hf_test",
         )
-        block = ns["provenance"](["ur"], "/root/.cache/snapshots/abc/tiny-aya-base/condition-2-ur-5k-seed42")
+        image_id = "gcr.io/kaggle-gpu-images/python@sha256:" + "a" * 64
+        with mock.patch.dict(sys.modules, {"huggingface_hub": hub}), mock.patch.dict(os.environ, {"KAGGLE_DOCKER_IMAGE": image_id}):
+            block = ns["provenance"](["ur"], "/root/.cache/snapshots/abc/tiny-aya-base/condition-2-ur-5k-seed42")
+            ns["BASE_MODEL_REPO"] = "missing/repo"
+            self.assertEqual(ns["base_model_revision"](), "unknown (OSError)", "a failed lookup must not cost the session")
+            ns["BASE_MODEL_REPO"] = "CohereLabs/tiny-aya-base"
         self.assertEqual(set(block), {"environment", "eval_cache", "model"})
-        self.assertEqual(set(block["environment"]), {"python", "cuda", "gpu", "packages"})
+        self.assertEqual(set(block["environment"]), {"python", "cuda", "gpu", "image", "packages"})
+        self.assertEqual(block["environment"]["image"], image_id)
+        self.assertEqual(block["model"]["base_model"], "CohereLabs/tiny-aya-base")
+        self.assertEqual(block["model"]["base_model_revision"], "c" * 40)
+        self.assertEqual(asked[:2], ["hf_test", "CohereLabs/tiny-aya-base"])
         self.assertEqual(block["environment"]["packages"], {**pinned, **image})
         self.assertFalse(RECORDED_PACKAGES - set(block["environment"]["packages"]))
         self.assertEqual(block["environment"]["cuda"], "13.0")
@@ -402,7 +428,8 @@ class EvaluationProvenanceTests(unittest.TestCase):
         self.assertIsNone(block["eval_cache"]["manifest"], "a cache without a manifest is recorded as such")
         manifest = {"base_model_revision": "0" * 40, "tokenizer_class": UNICODE_OUTPUTS[0]}
         (cache / "cache_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
-        self.assertEqual(ns["provenance"](["ur"], "x")["eval_cache"]["manifest"], manifest)
+        with mock.patch.dict(sys.modules, {"huggingface_hub": hub}):
+            self.assertEqual(ns["provenance"](["ur"], "x")["eval_cache"]["manifest"], manifest)
         self.assertEqual(block["model"]["subfolder"], "tiny-aya-base/condition-2-ur-5k-seed42")
         self.assertIn("/snapshots/abc/", block["model"]["loaded_from"])
         json.dumps(block)  # must be serialisable as it is
@@ -441,6 +468,189 @@ class EvaluationProvenanceTests(unittest.TestCase):
         self.assertEqual(len(plain), 1)
         self.assertEqual(strip(block), strip(plain))
 
+
+STDLIB_MODULES = {"hashlib", "importlib", "json", "os", "platform", "re", "time", "argparse"}
+
+
+class NotebookImportTests(unittest.TestCase):
+    """The functional tests above run notebook functions with their modules
+    handed in, so a missing import would not show there. On Kaggle it is a
+    NameError, possibly at the end of a session."""
+
+    def _units(self) -> dict[str, str]:
+        setup = next(s for s in _code_cells(EVALUATION) if "def fetch_eval_cache" in s)
+        return {
+            "evaluation script": ENVIRONMENT_SOURCES["evaluation"](),
+            "evaluation session setup": setup,
+            "training script": ENVIRONMENT_SOURCES["training"](),
+            "preprocess": _plain_cells(PREPROCESS),
+        }
+
+    def test_every_standard_module_a_notebook_uses_is_imported_there(self):
+        for label, src in self._units().items():
+            tree = ast.parse(src)
+            imported = set()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imported |= {(a.asname or a.name).split(".")[0] for a in node.names}
+                elif isinstance(node, ast.ImportFrom):
+                    imported |= {a.asname or a.name for a in node.names}
+            used = {
+                n.value.id for n in ast.walk(tree)
+                if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id in STDLIB_MODULES
+            }
+            with self.subTest(unit=label):
+                self.assertTrue(used, f"{label}: expected to use at least one standard module")
+                self.assertFalse(used - imported, f"{label}: used but never imported: {sorted(used - imported)}")
+
+
+class _Tensor:
+    def __init__(self, rows):
+        self.rows = rows
+        self.shape = (len(rows), len(rows[0]) if rows else 0)
+
+    def to(self, device):
+        return self
+
+
+class EvaluationScriptEndToEndTests(unittest.TestCase):
+    """Run the whole of run_eval_single.py, main() included, on stand-ins for
+    torch, unsloth, Kaggle and the Hub. A changed signature with a stale call
+    site, or a block that cannot be serialised, fails here in a second instead
+    of at the end of a GPU session."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.working = self.root / "working"
+        self.cache = self.root / "cache"
+        self.working.mkdir()
+        self.cache.mkdir()
+        self.src = ENVIRONMENT_SOURCES["evaluation"]()
+        self.assertIn("/kaggle/working", self.src)
+        self.script = self.root / "run_eval_single.py"
+        self.script.write_text(self.src.replace("/kaggle/working", str(self.working)), encoding="utf-8")
+        self.canary = _literal(self.src, "EVAL_CACHE_CANARY")
+        self.pins = {**_literal(self.src, "PINNED_PACKAGES"), **_literal(self.src, "IMAGE_PACKAGES")}
+
+    def _write_cache(self, canary_ids):
+        fields = {
+            "xnli": {"premise": UNICODE_OUTPUTS[0], "hypothesis": UNICODE_OUTPUTS[1], "gold": "neutral"},
+            "csqa": {"stem": UNICODE_OUTPUTS[2], "gold": "A"},
+            "sib200": {"text": UNICODE_OUTPUTS[3], "gold": "science/technology"},
+            "belebele": {"flores_passage": UNICODE_OUTPUTS[4], "question": UNICODE_OUTPUTS[5], "gold": "A"},
+        }
+        langs = ["en", "zh", "es", "ur"]
+        for bench in _literal(self.src, "BENCHMARKS"):
+            for data_lang in langs:
+                lines = []
+                for i in range(3):
+                    row = dict(fields[bench])
+                    for template in ("template1", "template2"):
+                        for lang in langs:
+                            is_canary = (f"{bench}_{data_lang}", f"input_ids_{template}_{lang}", i) == (self.canary["dataset"], self.canary["column"], 0)
+                            ids = canary_ids if is_canary else [2, 3 + i, 4]
+                            row[f"prompt_{template}_{lang}"] = "x"
+                            row[f"input_ids_{template}_{lang}"] = ids
+                            row[f"attention_mask_{template}_{lang}"] = [1] * len(ids)
+                    lines.append(json.dumps(row, ensure_ascii=False))
+                (self.cache / f"{bench}_{data_lang}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def _stubs(self) -> dict:
+        snapshot = str(self.root / "snapshots" / ("d" * 40))
+
+        torch = types.ModuleType("torch")
+        torch.float16, torch.long = "float16", "long"
+        torch.manual_seed = lambda seed: None
+        torch.tensor = lambda rows, dtype=None: _Tensor(rows)
+        torch.no_grad = lambda: mock.MagicMock()
+        torch.version = types.SimpleNamespace(cuda="13.0")
+        torch.cuda = types.SimpleNamespace(
+            is_available=lambda: True, manual_seed_all=lambda seed: None, set_device=lambda index: None,
+            device_count=lambda: 1, current_device=lambda: 0, get_device_name=lambda index: "Tesla T4",
+        )
+
+        class Model:
+            def parameters(self):
+                return iter([types.SimpleNamespace(device="cuda:0")])
+
+            def eval(self):
+                return None
+
+            def generate(self, input_ids=None, attention_mask=None, **kwargs):
+                return [row + [7, 8] for row in input_ids.rows]
+
+        class Tokenizer:
+            pad_token, eos_token, pad_token_id, eos_token_id, padding_side = None, "</s>", 0, 1, "right"
+
+            def decode(self, ids, skip_special_tokens=True):
+                return " A\n" + UNICODE_OUTPUTS[1]
+
+        unsloth = types.ModuleType("unsloth")
+        unsloth.FastLanguageModel = types.SimpleNamespace(
+            from_pretrained=lambda **kwargs: (Model(), Tokenizer()), for_inference=lambda model: None
+        )
+        secrets = types.ModuleType("kaggle_secrets")
+        secrets.UserSecretsClient = lambda: types.SimpleNamespace(get_secret=lambda name: "hf_test")
+        hub = types.ModuleType("huggingface_hub")
+        hub.login = lambda token=None: None
+        hub.snapshot_download = lambda **kwargs: snapshot
+        hub.HfApi = lambda token=None: types.SimpleNamespace(model_info=lambda repo: types.SimpleNamespace(sha="b" * 40))
+        tqdm = types.ModuleType("tqdm")
+        tqdm.tqdm = lambda iterable, **kwargs: iterable
+        return {"torch": torch, "unsloth": unsloth, "kaggle_secrets": secrets, "huggingface_hub": hub, "tqdm": tqdm}
+
+    def _run(self, *argv: str, versions: dict | None = None):
+        versions = self.pins if versions is None else versions
+        real = importlib.metadata.version
+        with mock.patch.dict(sys.modules, self._stubs()), \
+                mock.patch.dict(os.environ, {"KAGGLE_DATASET_INPUT_DIR": str(self.cache)}), \
+                mock.patch.object(sys, "argv", ["run_eval_single.py", *argv]), \
+                mock.patch.object(importlib.metadata, "version", lambda name: versions[name] if name in versions else real(name)), \
+                mock.patch("builtins.print"):
+            runpy.run_path(str(self.script), run_name="__main__")
+
+    def test_a_session_runs_to_the_end_and_every_file_carries_its_provenance(self):
+        self._write_cache(self.canary["input_ids"])
+        self._run("--condition", "condition-2-ur-5k", "--seed", "42", "--template", "template1", "--n_samples", "2")
+        stem = "condition-2-ur-5k_seed42_smoke2"
+        written = {p.name for p in self.working.iterdir()}
+        self.assertEqual(written, {f"{stem}_{kind}_template1.json" for kind in ("summary", "results", "partial")})
+        blocks = []
+        for name in sorted(written):
+            data = json.loads((self.working / name).read_text(encoding="utf-8"))
+            self.assertIn("provenance", data, name)
+            blocks.append(data["provenance"])
+        self.assertEqual(blocks[0], blocks[1])
+        self.assertEqual(blocks[1], blocks[2])
+        block = blocks[0]
+        self.assertEqual(block["environment"]["packages"], self.pins)
+        self.assertEqual(block["model"]["subfolder"], "tiny-aya-base/condition-2-ur-5k-seed42")
+        self.assertIn("d" * 40, block["model"]["loaded_from"], "the adapter snapshot commit belongs in the record")
+        self.assertEqual(block["model"]["base_model_revision"], "b" * 40)
+        self.assertEqual(set(block["eval_cache"]["files"]), {f.name for f in self.cache.iterdir()})
+        results = json.loads((self.working / f"{stem}_results_template1.json").read_text(encoding="utf-8"))
+        cells = [k for k, v in results.items() if isinstance(v, list)]
+        self.assertEqual(len(cells), 4 * 2 * len(_literal(self.src, "BENCHMARKS")))
+        self.assertEqual(results["template1_csqa_data=ur_instr=ur"][0]["raw_output"], "A\n" + UNICODE_OUTPUTS[1])
+
+    def test_the_baseline_runs_with_no_adapter_and_no_template(self):
+        self._write_cache(self.canary["input_ids"])
+        self._run("--condition", "baseline", "--seed", "none", "--n_samples", "1")
+        summary = json.loads((self.working / "baseline_seednone_smoke1_summary_all.json").read_text(encoding="utf-8"))
+        self.assertIsNone(summary["provenance"]["model"]["subfolder"])
+        self.assertEqual(summary["provenance"]["model"]["loaded_from"], summary["provenance"]["model"]["base_model"])
+
+    def test_a_wrong_environment_or_cache_stops_the_session_before_anything_is_written(self):
+        self._write_cache(self.canary["input_ids"])
+        moved = {**self.pins, "torch": "0.0.0"}
+        with self.assertRaisesRegex(RuntimeError, "torch: expected"):
+            self._run("--condition", "condition-2-ur-5k", "--seed", "42", "--template", "template1", versions=moved)
+        self._write_cache(self.canary["input_ids"][:-1])
+        with self.assertRaisesRegex(RuntimeError, "input cache"):
+            self._run("--condition", "condition-2-ur-5k", "--seed", "42", "--template", "template1")
+        self.assertEqual(list(self.working.iterdir()), [])
 
 
 class PublishedInputCacheTests(unittest.TestCase):
@@ -565,10 +775,14 @@ class PreprocessPinTests(unittest.TestCase):
         ns["check_eval_cache"]({canary["dataset"]: pd.DataFrame({canary["column"]: [list(ids)]})})
         with self.assertRaisesRegex(RuntimeError, "input cache"):
             ns["check_eval_cache"]({canary["dataset"]: pd.DataFrame({canary["column"]: [ids[:11] + [323] + ids[13:]]})})
-        cells = _code_cells(PREPROCESS)
-        check = next(i for i, s in enumerate(cells) if re.search(r"^\s*check_eval_cache\(", s, re.M))
-        manifest = next(i for i, s in enumerate(cells) if re.search(r"^\s*write_cache_manifest\(", s, re.M))
-        self.assertLessEqual(check, manifest, "check the cache before describing it as built")
+        cell = next(s for s in _code_cells(PREPROCESS) if re.search(r"^\s*check_eval_cache\(", s, re.M))
+        check = re.search(r"^\s*check_eval_cache\(", cell, re.M)
+        write = re.search(r"^\s*prepared_dataframe\.to_json\(", cell, re.M)
+        manifest = re.search(r"^\s*write_cache_manifest\(", cell, re.M)
+        self.assertTrue(check and write and manifest, "the check, the write loop and the manifest belong in one cell")
+        assert check and write and manifest
+        self.assertLess(check.start(), write.start(), "check the token ids before any prompt file is written")
+        self.assertLess(write.start(), manifest.start(), "describe the cache only after it is written")
 
     def test_the_manifest_names_the_environment_the_revision_and_every_file(self):
         with tempfile.TemporaryDirectory() as tmp:
