@@ -25,6 +25,8 @@ for seed in "${SEEDS[@]}"; do
 done
 ```
 
+The install cell installs exact package versions, with no `-U`. `train.py` holds the same list (`PINNED_PACKAGES`, plus `IMAGE_PACKAGES` for torch, which comes with the Kaggle image) and `check_environment()` stops the run before training if an installed version differs. The versions are recorded in `training_metrics.json` with each adapter. See [Pinned environment](../evaluation/README.md#pinned-environment) for how to change a pin.
+
 ## Configuration
 
 The config cell is the notebook's first cell. **`CONDITION_NAME` and `TRAIN_SEEDS` must be set for every run:** they ship empty, with example values in comments, and the cell raises an error until both are filled in, so a notebook run as it is stops within seconds, before anything is installed or trained. The same cell holds `MODEL_CONFIG_NAME`, `UPLOAD_TO_HF`, `OVERWRITE_HF_ADAPTER` and the `MODEL_CONFIG` dict, which are usually left as they are; the script cells read all of them from the environment.

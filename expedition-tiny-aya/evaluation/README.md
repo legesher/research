@@ -83,14 +83,33 @@ Prompts are cached per-instruction-language as columns: `prompt_{template_id}_{i
 
 The pipeline is two-stage. **You must attach the preprocess output to evaluate.ipynb as an input.** Preprocess writes to `/kaggle/working/...` but evaluate reads from `/kaggle/input/...`, so an eval session with no preprocess input stops at its setup cell.
 
-Preprocess runs once. Every later eval session, including a new seed, attaches the same saved output, so all sessions read identical prompts, token ids and gold labels. Rerun preprocess only when `preprocess.ipynb` itself changes, and expect `refresh_seed_results.py` to report input differences against the published sessions if you do.
+Preprocess runs once. Every later eval session, including a new seed, attaches the same saved output, so all sessions read identical prompts, token ids and gold labels. **Do not rebuild the cache for a new seed.** The token ids depend on the transformers version and on the base-model revision the tokenizer is loaded from, so a cache rebuilt in another environment can hold different ids for the same prompt text, and a session evaluated on it is not comparable with the others. `preprocess.ipynb` fixes both and refuses to write a cache whose ids differ from the published one; `evaluate.ipynb` makes the same check on the attached cache and stops before the model is downloaded. Rerun preprocess only when `preprocess.ipynb` itself changes, and expect `refresh_seed_results.py` to report input differences against the published sessions if you do.
+
+### Pinned environment
+
+The three notebooks (`preprocess.ipynb`, `evaluate.ipynb`, and `qlora.ipynb` under `training/scripts/`) install exact package versions, with no `-U`, and check them before doing any work:
+
+- `PINNED_PACKAGES` in each notebook lists the versions its install line installs. `IMAGE_PACKAGES` lists the versions expected from the Kaggle image (torch, which the install line does not touch).
+- `check_environment()` compares both lists with what is installed and stops the run within seconds, naming each package that differs.
+- If a package that comes with the Kaggle image has moved, pin the notebook to its original environment in the Kaggle notebook settings.
+- To change a pin, edit the install line and `PINNED_PACKAGES` together (`test_notebook_run_settings.py` fails if they disagree), then run a smoke session of one published adapter (`N_SAMPLES = 50`) and compare it with `compare_stack_drift.py`. Keep the new pin only if the report says no drift; otherwise the sessions on the old pin have to be re-evaluated before they are compared with new ones.
+
+Every `_summary_*.json`, `_results_*.json` and checkpoint file the evaluation writes carries a `provenance` block:
+
+| Key | Holds |
+| --- | --- |
+| `environment` | Python version, CUDA version, GPU name, and the installed version of every package in `PINNED_PACKAGES` and `IMAGE_PACKAGES` |
+| `eval_cache` | The cache path, the SHA-256 and size of each cache file the session read, and the cache's `cache_manifest.json` (`null` for a cache built before the manifest existed) |
+| `model` | The repository, the adapter subfolder, and the local path the weights were loaded from (it contains the snapshot commit) |
+
+Sessions published before the block existed do not have it.
 
 ### Stage 1 — Preprocess (CPU)
 
 Skip this stage if the preprocess output already exists; every eval session reuses it.
 
 1. Create a Kaggle Notebook from `scripts/preprocess.ipynb`, set the accelerator to CPU, turn **Internet on** (the notebook downloads the benchmarks from Hugging Face), and add `HF_TOKEN` to Kaggle Secrets.
-2. **Save Version** → **Save & Run All (Commit)**. Kaggle runs the notebook in the background and keeps its output (16 JSONL files under `eval_unsloth_artifacts/datasets/`) with that version.
+2. **Save Version** → **Save & Run All (Commit)**. Kaggle runs the notebook in the background and keeps its output (16 JSONL files and `cache_manifest.json` under `eval_unsloth_artifacts/datasets/`) with that version. The manifest records the package versions, the base-model revision, the tokenizer class and a SHA-256 of each file.
 
 <details>
 <summary>Publishing the output as a Kaggle Dataset (not part of a normal run)</summary>
@@ -114,7 +133,8 @@ Repeat for every `(condition, seed)` in the [eval matrix table](#per-condition-e
 
 - **Picker (first cell):** holds `CONDITION`, `SEED` and `N_SAMPLES`. It raises until `CONDITION` and `SEED` are set, so an unedited notebook stops before installing anything. Smoke runs (`N_SAMPLES` set) write files with a `_smoke{N}` infix and upload to `phase3/smoke/`, so they never overwrite a full run.
 - **Session setup:** searches `/kaggle/input/` for `xnli_en.jsonl`, checks the cached columns (`prompt_template{1,2}_{en,zh,es,ur}` and the matching `input_ids_*`), and sets `KAGGLE_DATASET_INPUT_DIR`. `Couldn't find preprocess.ipynb output under /kaggle/input/` means no preprocess output is attached (a training notebook's output is the usual mix-up). If more than one cache is attached it lists them and sets nothing; add a cell after it with `os.environ["KAGGLE_DATASET_INPUT_DIR"] = "<one of the listed paths>"`.
-- **`%%writefile` cell:** writes `run_eval_single.py`, which holds `EVAL_MATRIX` and refuses a seed it does not register.
+- **Install cell:** installs the pinned versions. See [Pinned environment](#pinned-environment).
+- **`%%writefile` cell:** writes `run_eval_single.py`, which holds `EVAL_MATRIX` and refuses a seed it does not register. Before it downloads the model it runs two checks, each of which fails within seconds: `The installed packages differ from the pinned evaluation environment` lists the packages that are not at their pinned version, and `The attached input cache is not the one the published sessions read` means a different preprocess output is attached.
 - **Launcher:** starts two processes, GPU 0 running `template1` and GPU 1 running `template2`, streams their logs into the cell output, and prints `=== Both templates done ===` when both finish. Output lands in `/kaggle/working/`:
   - `{condition}_seed{seed}_summary_{template}.json`: per-cell accuracies and parse-failure rates
   - `{condition}_seed{seed}_results_{template}.json`: full per-row outputs, including `raw_output` so results can be re-parsed offline
