@@ -845,7 +845,14 @@ class Refresh:
         prov = ["--provisional", *sorted(self.provisional)] if self.provisional else []
         # Reads the per-row results of every session from the Hub cache for
         # its paired tests (a one-time download of about 1.9 GB).
-        self._run(SCRIPTS_DIR / "build_significance.py", *prov, env=env)
+        significance_log = self._run(SCRIPTS_DIR / "build_significance.py", *prov, env=env)
+        print(significance_log)
+        # Its notes (an unmatched provisional pattern, results cells the
+        # tables do not list) are not errors, so they are carried into the
+        # run's change list where they will be read.
+        for line in significance_log.splitlines():
+            if line.startswith("note: "):
+                self.changes.append("build: significance " + line)
         changed = self._diff_tables()
         print(self._run(SCRIPTS_DIR / "build_cross_seed_variance.py", "--cells", str(self.tables / "vs_baseline_cells.tsv"), *prov))
         if self.args.upload and changed:

@@ -91,8 +91,8 @@ finite set of test items, given the seeds that were trained and the two
 prompt templates. It is not an interval over fine-tuning seeds or over
 prompt wordings. Two or three seeds and two templates cannot support one,
 so that variation is shown by the ``per_seed_*`` and ``per_template_*``
-columns (and by cross-seed-variance.tsv), and it is often larger than the
-interval.
+columns (and by cross-seed-variance.tsv). It can be larger than the
+interval, and between templates it often is.
 
 Per-cell columns (kept for existing readers; directional evidence only)
 -----------------------------------------------------------------------
@@ -741,7 +741,8 @@ def build_paired(
             "vs_baseline_cells.tsv rows listed more than once (a run would be counted twice): "
             f"{dup[RUN_KEYS].head(2).to_dict('records')}"
         )
-    has_pf = {"cond_pf_rep", "baseline_pf_rep"} <= set(df.columns)
+    # Each parse-failure column is checked when the table carries it.
+    has_cond_pf, has_base_pf = "cond_pf_rep" in df.columns, "baseline_pf_rep" in df.columns
     table_templates = sorted(int(t) for t in df["template"].unique())
 
     # Baseline: one run per template, shared by every condition.
@@ -754,7 +755,7 @@ def build_paired(
         for r in sub.drop_duplicates(["benchmark", "data", "instr"]).itertuples(index=False):
             base[(template, r.benchmark, r.data, r.instr)] = _load_run(
                 base_session, loaded, template, r.benchmark, r.data, r.instr,
-                float(r.baseline_rep), float(r.baseline_pf_rep) if has_pf else None, n_examples, extractors,
+                float(r.baseline_rep), float(r.baseline_pf_rep) if has_base_pf else None, n_examples, extractors,
             )  # fmt: skip
     # An item's outcomes are averaged across templates, so the templates
     # must carry the same items in the same order.
@@ -780,7 +781,7 @@ def build_paired(
             listed.add(key)
             keys, correct, parsed = _load_run(
                 session, loaded, template, r.benchmark, r.data, r.instr,
-                float(r.cond_rep), float(r.cond_pf_rep) if has_pf else None, n_examples, extractors,
+                float(r.cond_rep), float(r.cond_pf_rep) if has_cond_pf else None, n_examples, extractors,
             )  # fmt: skip
             base_keys, base_correct, base_parsed = base[(template, r.benchmark, r.data, r.instr)]
             check_item_join(keys, base_keys, f"{session} {key}", base_session)
@@ -845,7 +846,7 @@ def _paired_cell(
     where = f"{cond} {benchmark} data={data} instr={instr}"
     seeds = sorted({r[0] for r in cell_runs}, key=_seed_sort_key)
     for s in seeds:
-        templates = sorted(r[1] for r in cell_runs if r[0] == s)
+        templates = sorted(int(r[1]) for r in cell_runs if r[0] == s)
         if templates != table_templates:
             raise ValueError(
                 f"{where}: seed {s} has templates {templates}, but the table carries templates "

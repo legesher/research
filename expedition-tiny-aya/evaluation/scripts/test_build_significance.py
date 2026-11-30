@@ -524,6 +524,11 @@ class ItemJoinTests(TempRoot):
         wrong = cells.assign(baseline_pf_rep=float("nan"))
         with self.assertRaisesRegex(ValueError, r"baseline/seednone.*parse-failure rate"):
             paired(fx, wrong)
+        # Either column is checked when it is there, without needing the other.
+        with self.assertRaisesRegex(ValueError, r"condition-2-ur-5k/seed42.*parse-failure rate"):
+            paired(fx, cells.assign(cond_pf_rep=0.25).drop(columns="baseline_pf_rep"))
+        with self.assertRaisesRegex(ValueError, r"baseline/seednone.*parse-failure rate"):
+            paired(fx, cells.assign(baseline_pf_rep=0.5).drop(columns="cond_pf_rep"))
 
     def test_template_names_written_as_template1_are_accepted(self):
         fx = self._fixture()
@@ -811,18 +816,21 @@ class PairedCellTests(TempRoot):
         self.assertEqual(row["template_signs_agree"], "one-template")
 
     def test_a_run_significant_against_the_cell_delta_is_counted(self):
-        # Seed 42 gains 30 of 100 items, seed 123 loses 10: the pooled delta
-        # is +10 pp, one run is significant with it (30 against 0
-        # discordant) and one against it (0 against 10, p = 2 / 2**10).
+        # Seed 42 loses 10 of 100 items; seeds 123 and 456 gain 30 each. The
+        # pooled delta is (-10 + 30 + 30) / 300 = +16.67 pp. Two runs are
+        # significant with it (30 against 0 discordant) and one against it
+        # (0 against 10, p = 2 / 2**10). The first run is the one against,
+        # so the direction cannot be taken from it.
         cell = ("belebele", "ur", "ur")
         outcomes = {
             (*BASE, 1, *cell): _first(50, 100),
-            (self.COND, "42", 1, *cell): _first(80, 100),
-            (self.COND, "123", 1, *cell): _first(40, 100),
+            (self.COND, "42", 1, *cell): _first(40, 100),
+            (self.COND, "123", 1, *cell): _first(80, 100),
+            (self.COND, "456", 1, *cell): _first(80, 100),
         }
         row = one(paired(Fixture(self.root, outcomes))[0], condition=self.COND)
-        self.assertEqual(row["paired_delta_pp"], 10.0)
-        self.assertEqual((row["mcnemar_n_sig_05"], row["mcnemar_n_sig_05_against"]), (1, 1))
+        self.assertEqual(row["paired_delta_pp"], 16.67)
+        self.assertEqual((row["mcnemar_n_sig_05"], row["mcnemar_n_sig_05_against"]), (2, 1))
         self.assertEqual(row["seed_signs_agree"], "no")
         self.assertAlmostEqual(row["mcnemar_p_min"], 2 * 0.5**30, delta=1e-12)
         self.assertAlmostEqual(row["mcnemar_p_max"], 2 * 0.5**10, delta=1e-6)
@@ -855,8 +863,10 @@ class PairedCellTests(TempRoot):
 
     def test_a_six_run_cell_with_no_net_difference_has_a_p_of_one(self):
         # 3 seeds x 2 templates, 60 items. Every run moves 6 items, half up
-        # and half down, on a different set of items per run, so the per-item
-        # sums are sixths and the pooled delta is exactly zero.
+        # and half down, on a different set of items per run, so the pooled
+        # delta is exactly zero and no run is significant. End to end only:
+        # the per-item sums here are -1, 0 and +1, so the exact-tie
+        # arithmetic is pinned in PairedBootstrapTests, not here.
         cell = ("belebele", "ur", "ur")
         n = 60
         base = [i % 2 == 0 for i in range(n)]
@@ -966,7 +976,8 @@ class XnliEdgeTests(TempRoot):
         outcomes = {(*BASE, 1, *self.CELL): base}
         for seed in seeds:
             outcomes[(self.COND, seed, 1, *self.CELL)] = cond
-        return one(paired(Fixture(self.root, outcomes))[0], condition=self.COND)
+        cells, self.runs = paired(Fixture(self.root, outcomes))
+        return one(cells, condition=self.COND)
 
     def test_a_gain_that_is_all_parse_recovery_leaves_the_edge_where_it_was(self):
         # 12 items, gold balanced. Baseline: 6 parsed, 2 correct: accuracy
@@ -979,6 +990,8 @@ class XnliEdgeTests(TempRoot):
         self.assertEqual(row["paired_delta_pp"], 16.67)
         self.assertEqual((row["xnli_parsed_share_base"], row["xnli_parsed_share_cond"]), (0.5, 1.0))
         self.assertEqual(row["xnli_parse_term_pp"], 16.67)
+        run = self.runs.iloc[0]
+        self.assertEqual((run["baseline_parsed_share"], run["cond_parsed_share"]), (0.5, 1.0))
         self.assertEqual((row["xnli_edge_base"], row["xnli_edge_cond"]), (0.0, 0.0))
         self.assertEqual(row["xnli_edge_delta_pp"], 0.0)
         self.assertLess(row["xnli_edge_ci_lo_pp"], 0)
@@ -1271,6 +1284,55 @@ class WrittenTableTests(TempRoot):
         differ = pd.DataFrame({**keys, "delta_pp": [10.78], "paired_delta_pp": [11.28]})
         with self.assertRaisesRegex(ValueError, r"paired delta.*condition-2-ur-5k.*10\.78.*11\.28"):
             sig.check_paired_against_per_cell(differ)
+
+    def test_the_delta_check_runs_on_the_merged_table(self):
+        with mock.patch.object(sig, "check_paired_against_per_cell") as check:
+            self._run_main()
+        check.assert_called_once()
+        merged = check.call_args.args[0]
+        self.assertIn("delta_pp", merged.columns)
+        self.assertIn("paired_delta_pp", merged.columns)
+
+    def test_a_per_cell_row_without_paired_statistics_is_refused(self):
+        real = sig.build_paired
+
+        def drop_all_rows(*args, **kw):
+            cells, runs = real(*args, **kw)
+            return cells.iloc[:0], runs
+
+        with mock.patch.object(sig, "build_paired", side_effect=drop_all_rows), \
+             self.assertRaisesRegex(ValueError, r"paired statistics cover 0 cells but the per-cell table has 1"):
+            self._run_main()
+
+    def test_main_passes_the_pinned_revision_to_every_hub_read(self):
+        cell = ("sib200", "ur", "ur")
+        n = sig.N_EXAMPLES["sib200"]
+        outcomes = {}
+        for t in (1, 2):
+            outcomes[(*BASE, t, *cell)] = _first(100, n)
+            outcomes[("condition-2-ur-5k", "42", t, *cell)] = _first(120, n)
+        fx = Fixture(self.root / "results", outcomes)
+        table = self.root / "vs_baseline_cells.tsv"
+        fx.cells().to_csv(table, sep="\t", index=False)
+        seen = []
+
+        def fake_download(repo_id, filename, repo_type=None, revision=None, **_):
+            seen.append((filename.rsplit("/", 1)[-1], revision))
+            if filename.endswith("vs_baseline_cells.tsv"):
+                return str(table)
+            return str(fx.root.joinpath(*filename.split("/")[2:]))
+
+        argv = ["--revision", "abc123", "--out-dir", str(self.root / "out"), "--n-boot", "200"]
+        with mock.patch("huggingface_hub.hf_hub_download", side_effect=fake_download), \
+             mock.patch.dict("os.environ", {}, clear=False), mock.patch.object(sig, "_scipy_stats", return_value=fake_stats()), \
+             mock.patch("builtins.print"):
+            import os
+
+            os.environ.pop("PHASE3_TABLES_DIR", None)
+            sig.main(argv)
+        self.assertEqual(len(seen), 5)
+        self.assertEqual({rev for _, rev in seen}, {"abc123"})
+        self.assertIn("vs_baseline_cells.tsv", [name for name, _ in seen])
 
     def test_the_item_count_is_checked_when_the_table_is_built(self):
         with self.assertRaisesRegex(ValueError, r"sib200.*100 items.*204"):
