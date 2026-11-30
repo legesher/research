@@ -1328,7 +1328,9 @@ class WrittenTableTests(TempRoot):
              mock.patch("builtins.print"):
             import os
 
+            # Either variable would turn a Hub read into a local one.
             os.environ.pop("PHASE3_TABLES_DIR", None)
+            os.environ.pop("PHASE3_RESULTS_ROOT", None)
             sig.main(argv)
         self.assertEqual(len(seen), 5)
         self.assertEqual({rev for _, rev in seen}, {"abc123"})
