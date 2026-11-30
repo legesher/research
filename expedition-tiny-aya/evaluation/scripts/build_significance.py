@@ -209,8 +209,8 @@ BOOT_SEED = 20261130
 ACC_TOLERANCE = 5e-5 + 1e-9
 # delta_pp is computed from those rounded accuracies, the paired delta from
 # the per-example rows; both are then rounded to two decimals. The two
-# columns usually differ by 0.01 at most; 0.02 is reachable when both
-# roundings fall the same way, and the tolerance admits it.
+# columns usually differ by 0.01 at most; 0.02 is reachable when the two
+# roundings fall in opposite directions, and the tolerance admits it.
 DELTA_TOLERANCE_PP = 0.025
 
 RUN_KEYS = ["condition", "seed", "template", "benchmark", "data", "instr"]
