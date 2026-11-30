@@ -4,7 +4,7 @@ Per-condition benchmark evaluation across 4 dataset languages (en, zh, es, ur) a
 
 ## Contents
 
-- `scripts/preprocess.ipynb`: Loads + caches benchmark datasets and tokenized prompts (attach its saved output to evaluate.ipynb)
+- `scripts/preprocess.ipynb`: Builds the input cache (benchmark rows, prompts and their token ids). The cache every session reads is published on Hugging Face, so this notebook is not part of a normal run; see [Input cache](#input-cache)
 - `scripts/evaluate.ipynb`: Runs the eval suite against a configured `(condition, seed)` (dual-GPU, template-split)
 - `scripts/rescore_xnli.py`: One-time XNLI re-scoring correction script (legacy)
 - `requirements.txt`: Python dependencies
@@ -79,11 +79,71 @@ Each template has English, Spanish, Urdu, and Chinese wording for the same bench
 
 Prompts are cached per-instruction-language as columns: `prompt_{template_id}_{instruction_lang}` plus matching `input_ids_*` / `attention_mask_*`. The eval notebook reads only the instruction-language subset configured for each condition.
 
+## Input cache
+
+Every evaluation session reads the same input: the benchmark rows, the prompts built from them, and the token ids of each prompt. It is published once, on Hugging Face, and never rebuilt for a new session.
+
+| | |
+| --- | --- |
+| Where | [`legesher/language-decoded-experiments`](https://huggingface.co/datasets/legesher/language-decoded-experiments/tree/f2884c49afbe4954af0a2e516e5a8dc696d22d36/phase3/eval-cache), folder `phase3/eval-cache/` |
+| Revision | `f2884c49afbe4954af0a2e516e5a8dc696d22d36` |
+| Files | 16 JSONL files, one per benchmark and dataset language (`xnli_en.jsonl` ... `belebele_ur.jsonl`), about 305 MB in total, plus `cache_manifest.json` with the SHA-256 of each file |
+| Per row | The benchmark's own fields, the normalised `gold` label, and for each of the two templates and four instruction languages a `prompt_*`, `input_ids_*` and `attention_mask_*` column |
+
+**Why it is fixed.** The model generates from the cached token ids, and the ids depend on the transformers version and on the base-model revision the tokenizer is loaded from. The same prompt text can be cached as different ids, and a session evaluated on a different cache is not comparable with the published ones.
+
+**In the notebook, nothing to do.** The session-setup cell of `evaluate.ipynb` downloads the folder at the revision above, checks every file against its SHA-256, and sets `KAGGLE_DATASET_INPUT_DIR`. Nothing is attached to the Kaggle notebook. A file that is missing or differs stops the session before the model is downloaded.
+
+**Downloading it yourself.** The dataset is public, so no token is needed:
+
+```sh
+hf download legesher/language-decoded-experiments --repo-type dataset \
+  --revision f2884c49afbe4954af0a2e516e5a8dc696d22d36 \
+  --include "phase3/eval-cache/*" --local-dir ./language-decoded-experiments
+```
+
+or in Python:
+
+```python
+from pathlib import Path
+from huggingface_hub import snapshot_download
+
+snapshot = snapshot_download(
+    repo_id="legesher/language-decoded-experiments",
+    repo_type="dataset",
+    revision="f2884c49afbe4954af0a2e516e5a8dc696d22d36",
+    allow_patterns=["phase3/eval-cache/*"],
+)
+cache_dir = Path(snapshot) / "phase3" / "eval-cache"
+```
+
+**Using it outside the notebook.** `run_eval_single.py` reads the folder named by `KAGGLE_DATASET_INPUT_DIR`, so point that variable at the downloaded `phase3/eval-cache` folder. Each file is JSON Lines:
+
+```python
+import pandas as pd
+
+rows = pd.read_json(cache_dir / "csqa_en.jsonl", lines=True)
+rows.loc[0, "prompt_template1_en"]     # the prompt text
+rows.loc[0, "input_ids_template1_en"]  # the token ids the model is given
+rows.loc[0, "gold"]                    # the expected answer
+```
+
+**Checking a copy.** Compare each file's SHA-256 with `cache_manifest.json` in the same folder, or with `EVAL_CACHE_SHA256` in the notebook's session-setup cell. `run_eval_single.py` also compares the first X-CSQA row's token ids with a value held in the script, and every result file records the hash of each cache file it read.
+
+<details>
+<summary>Rebuilding the cache (not part of a normal run)</summary>
+
+`preprocess.ipynb` is the code that built the cache. It fixes the package versions and the base-model revision, refuses to write a cache whose token ids differ from the published one, and writes `cache_manifest.json` next to the 16 files. Rebuild only when the notebook itself has to change (a new benchmark or prompt); then publish the new folder, update `EVAL_CACHE_REVISION` and `EVAL_CACHE_SHA256` in `evaluate.ipynb` and the revision in this section, and re-evaluate every session that will be compared with the new ones.
+
+1. Create a Kaggle Notebook from `scripts/preprocess.ipynb`, set the accelerator to CPU, turn **Internet on** (the notebook downloads the benchmarks from Hugging Face), and add `HF_TOKEN` to Kaggle Secrets.
+2. **Save Version** → **Save & Run All (Commit)**. The output is under `eval_unsloth_artifacts/datasets/` in the saved version.
+
+</details>
+
 ## Kaggle Workflow
 
-The pipeline is two-stage. **You must attach the preprocess output to evaluate.ipynb as an input.** Preprocess writes to `/kaggle/working/...` but evaluate reads from `/kaggle/input/...`, so an eval session with no preprocess input stops at its setup cell.
+One Kaggle session per `(condition, seed)`. The notebook downloads its own input (see [Input cache](#input-cache)), so the only things to set are the accelerator, the internet switch, the `HF_TOKEN` secret, and the two values in the first cell.
 
-Preprocess runs once. Every later eval session, including a new seed, attaches the same saved output, so all sessions read identical prompts, token ids and gold labels. **Do not rebuild the cache for a new seed.** The token ids depend on the transformers version and on the base-model revision the tokenizer is loaded from, so a cache rebuilt in another environment can hold different ids for the same prompt text, and a session evaluated on it is not comparable with the others. `preprocess.ipynb` fixes both and refuses to write a cache whose ids differ from the published one; `evaluate.ipynb` makes the same check on the attached cache and stops before the model is downloaded. Rerun preprocess only when `preprocess.ipynb` itself changes, and expect `refresh_seed_results.py` to report input differences against the published sessions if you do.
 
 ### Pinned environment
 
@@ -99,31 +159,18 @@ Every `_summary_*.json`, `_results_*.json` and checkpoint file the evaluation wr
 | Key | Holds |
 | --- | --- |
 | `environment` | Python version, CUDA version, GPU name, and the installed version of every package in `PINNED_PACKAGES` and `IMAGE_PACKAGES` |
-| `eval_cache` | The cache path, the SHA-256 and size of each cache file the session read, and the cache's `cache_manifest.json` (`null` for a cache built before the manifest existed) |
+| `eval_cache` | The cache path (it contains the dataset revision), the SHA-256 and size of each cache file the session read, and the cache's `cache_manifest.json` |
 | `model` | The repository, the adapter subfolder, and the local path the weights were loaded from (it contains the snapshot commit) |
 
 Sessions published before the block existed do not have it.
 
-### Stage 1 — Preprocess (CPU)
 
-Skip this stage if the preprocess output already exists; every eval session reuses it.
-
-1. Create a Kaggle Notebook from `scripts/preprocess.ipynb`, set the accelerator to CPU, turn **Internet on** (the notebook downloads the benchmarks from Hugging Face), and add `HF_TOKEN` to Kaggle Secrets.
-2. **Save Version** → **Save & Run All (Commit)**. Kaggle runs the notebook in the background and keeps its output (16 JSONL files and `cache_manifest.json` under `eval_unsloth_artifacts/datasets/`) with that version. The manifest records the package versions, the base-model revision, the tokenizer class and a SHA-256 of each file.
-
-<details>
-<summary>Publishing the output as a Kaggle Dataset (not part of a normal run)</summary>
-
-Only needed to share the cache outside the team's Kaggle accounts. From the saved preprocess version, use **Output → New Dataset** (or **File → Save As Dataset**) and pick a slug (e.g., `<your-username>/aya-eval-cache-phase3`). Eval sessions then attach that Dataset instead of the notebook; the setup cell finds either.
-
-</details>
-
-### Stage 2 — Evaluate (2× T4 GPU)
+### Evaluate (2× T4 GPU)
 
 1. **Create a Kaggle Notebook** from `scripts/evaluate.ipynb`. In the notebook settings, set the accelerator to **GPU T4 ×2** and turn **Internet on** (Session options; Kaggle allows it only on a phone-verified account). Without internet the install, the adapter download and the upload all fail. Add `HF_TOKEN` to Kaggle Secrets, with write access to `legesher/language-decoded-experiments` (the notebook uploads its results there).
-2. **Add Input** → pick the saved preprocess notebook from Stage 1, not a training notebook. Every session attaches the same one.
+2. **Attach nothing.** The session-setup cell downloads the input cache. A cache attached to the notebook is ignored.
 3. **Set `CONDITION` and `SEED`** in the first cell, using a seed the comment lists for that condition (`SEED = "none"` for baseline). Leave `N_SAMPLES = None` for a full run; a small number such as `20` makes a few-minute smoke run instead.
-4. **Save Version** → **Save & Run All (Commit)**. The run uses the settings saved with the notebook, so check that Internet still shows on first. Kaggle runs the whole notebook in the background, so you can close the tab: it finds the attached cache, runs both prompt templates in parallel on the two GPUs, and its last cell opens a pull request with the results on `legesher/language-decoded-experiments`.
+4. **Save Version** → **Save & Run All (Commit)**. The run uses the settings saved with the notebook, so check that Internet still shows on first. Kaggle runs the whole notebook in the background, so you can close the tab: it downloads and verifies the input cache, runs both prompt templates in parallel on the two GPUs, and its last cell opens a pull request with the results on `legesher/language-decoded-experiments`.
 5. **When the version finishes,** open its log and copy the `HF PR:` link printed at the end. The result files are also in the version's **Output** tab. If the run stopped early, the log shows which cell raised and why.
 
 Repeat for every `(condition, seed)` in the [eval matrix table](#per-condition-eval-matrix): the full sweep is **37 Kaggle sessions**. `refresh_seed_results.py status` shows which are still to run; see [Running a new seed](#running-a-new-seed).
@@ -132,9 +179,9 @@ Repeat for every `(condition, seed)` in the [eval matrix table](#per-condition-e
 <summary>What each cell does (for troubleshooting a failed run)</summary>
 
 - **Picker (first cell):** holds `CONDITION`, `SEED` and `N_SAMPLES`. It raises until `CONDITION` and `SEED` are set, so an unedited notebook stops before installing anything. Smoke runs (`N_SAMPLES` set) write files with a `_smoke{N}` infix and upload to `phase3/smoke/`, so they never overwrite a full run.
-- **Session setup:** searches `/kaggle/input/` for `xnli_en.jsonl`, checks the cached columns (`prompt_template{1,2}_{en,zh,es,ur}` and the matching `input_ids_*`), and sets `KAGGLE_DATASET_INPUT_DIR`. `Couldn't find preprocess.ipynb output under /kaggle/input/` means no preprocess output is attached (a training notebook's output is the usual mix-up). If more than one cache is attached it lists them and sets nothing; add a cell after it with `os.environ["KAGGLE_DATASET_INPUT_DIR"] = "<one of the listed paths>"`.
+- **Session setup:** downloads `phase3/eval-cache/` from `legesher/language-decoded-experiments` at the fixed revision, checks the SHA-256 of all 16 files, and sets `KAGGLE_DATASET_INPUT_DIR`. `The input cache at ... is not the expected one` lists the files that are missing or differ; a failed download usually means Internet is off.
 - **Install cell:** installs the pinned versions. See [Pinned environment](#pinned-environment).
-- **`%%writefile` cell:** writes `run_eval_single.py`, which holds `EVAL_MATRIX` and refuses a seed it does not register. Before it downloads the model it runs two checks, each of which fails within seconds: `The installed packages differ from the pinned evaluation environment` lists the packages that are not at their pinned version, and `The attached input cache is not the one the published sessions read` means a different preprocess output is attached.
+- **`%%writefile` cell:** writes `run_eval_single.py`, which holds `EVAL_MATRIX` and refuses a seed it does not register. Before it downloads the model it runs two checks, each of which fails within seconds: `The installed packages differ from the pinned evaluation environment` lists the packages that are not at their pinned version, and `The attached input cache is not the one the published sessions read` means `KAGGLE_DATASET_INPUT_DIR` points at some other cache than the one the session-setup cell downloads.
 - **Launcher:** starts two processes, GPU 0 running `template1` and GPU 1 running `template2`, streams their logs into the cell output, and prints `=== Both templates done ===` when both finish. Output lands in `/kaggle/working/`:
   - `{condition}_seed{seed}_summary_{template}.json`: per-cell accuracies and parse-failure rates
   - `{condition}_seed{seed}_results_{template}.json`: full per-row outputs, including `raw_output` so results can be re-parsed offline
@@ -159,7 +206,7 @@ Run each template separately, as above. Called once without `--template`, the sc
 
 </details>
 
-> **Schema note:** if you have cached JSONLs from an earlier version of this pipeline (the PR #37-era `english`/`language` column suffixes), delete `eval_unsloth_artifacts/datasets/*.jsonl` and rerun preprocess before running evaluate. The current schema uses `prompt_{template_id}_{instruction_lang}` columns.
+> **Schema note:** caches from an earlier version of this pipeline (the PR #37-era `english`/`language` column suffixes) cannot be used. The published cache uses `prompt_{template_id}_{instruction_lang}` columns.
 
 ## Running a new seed
 
@@ -186,7 +233,7 @@ This covers every `(condition, seed)` session in the [eval matrix table](#per-co
 
 3. **Check the adapter folder name.** The eval loads `tiny-aya-base/{data config}-seed{seed}` (see the [naming rule](#per-condition-eval-matrix)). For condition 5 the folder carries the `-c4ai-aya-expanse-32b` infix. A folder for the right condition and seed under another name shows as `adapter misnamed`; rename it on the LoRA repo rather than changing the template.
 
-4. **Run the session** with [Stage 2](#stage-2--evaluate-2-t4-gpu): attach the same preprocess output the published sessions used, set `CONDITION` and `SEED`, then **Save & Run All (Commit)**. A smoke run with `N_SAMPLES` first is cheap and catches a missing adapter or cache before the multi-hour run.
+4. **Run the session** with [Stage 2](#evaluate-2-t4-gpu): set `CONDITION` and `SEED`, then **Save & Run All (Commit)**. A smoke run with `N_SAMPLES` first is cheap and catches a missing adapter or cache before the multi-hour run.
 
 5. **Merge the results pull request** on `legesher/language-decoded-experiments` once it carries the four JSONs for both templates.
 

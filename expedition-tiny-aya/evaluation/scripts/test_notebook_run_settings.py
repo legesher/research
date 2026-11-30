@@ -14,7 +14,9 @@ notebooks names exact versions and never upgrades, the versions it names are
 the ones the notebook then checks before it spends any GPU time, each
 evaluation result file records the environment and the input cache it was
 computed from, and a session stops when its input cache holds different token
-ids from the one the published sessions read.
+ids from the one the published sessions read. The evaluation notebook
+downloads that cache from one fixed revision of the experiments dataset and
+verifies every file, and the README names the same revision.
 """
 
 from __future__ import annotations
@@ -438,6 +440,98 @@ class EvaluationProvenanceTests(unittest.TestCase):
         plain, block = reparse_results.reparse_file(plain_path), reparse_results.reparse_file(block_path)
         self.assertEqual(len(plain), 1)
         self.assertEqual(strip(block), strip(plain))
+
+
+
+class PublishedInputCacheTests(unittest.TestCase):
+    """The evaluation notebook downloads one published input cache at a fixed
+    revision and verifies each file, so no session depends on what happens to
+    be attached to the notebook."""
+
+    def setUp(self):
+        self.cells = _code_cells(EVALUATION)
+        self.index = next(i for i, s in enumerate(self.cells) if "def fetch_eval_cache" in s)
+        self.src = self.cells[self.index]
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _expected_files(self) -> set[str]:
+        import refresh_seed_results
+
+        script = ENVIRONMENT_SOURCES["evaluation"]()
+        benchmarks = _literal(script, "BENCHMARKS")
+        langs = {lang for entry in refresh_seed_results.load_eval_matrix(EVALUATION).values() for lang in entry["dataset_langs"]}
+        return {f"{b}_{lang}.jsonl" for b in benchmarks for lang in langs}
+
+    def test_the_cache_is_pinned_to_a_commit_and_covers_every_file_the_sessions_read(self):
+        revision = _literal(self.src, "EVAL_CACHE_REVISION")
+        self.assertRegex(revision, r"^[0-9a-f]{40}$", "pin a full commit id, never a branch name")
+        self.assertNotEqual(set(revision), {"0"}, "the placeholder revision was never replaced")
+        hashes = _literal(self.src, "EVAL_CACHE_SHA256")
+        self.assertEqual(set(hashes), self._expected_files())
+        for name, digest in hashes.items():
+            with self.subTest(file=name):
+                self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        self.assertEqual(len(set(hashes.values())), len(hashes), "two files share one hash")
+
+    def test_the_readme_says_how_to_download_the_cache_at_the_same_revision(self):
+        readme = (ROOT / "evaluation" / "README.md").read_text(encoding="utf-8")
+        start = readme.index("\n## Input cache\n")
+        section = readme[start : readme.index("\n## ", start + 1)]
+        revision = _literal(self.src, "EVAL_CACHE_REVISION")
+        self.assertEqual(set(re.findall(r"\b[0-9a-f]{40}\b", section)), {revision}, "the README and the notebook name different revisions")
+        self.assertIn(_literal(self.src, "EVAL_CACHE_REPO"), section)
+        self.assertIn(_literal(self.src, "EVAL_CACHE_PATH"), section)
+        for needed in ("hf download", "snapshot_download(", "KAGGLE_DATASET_INPUT_DIR", "cache_manifest.json"):
+            self.assertIn(needed, section, f"the Input cache section no longer shows {needed}")
+
+    def test_setup_runs_after_the_install_and_reads_nothing_attached(self):
+        install = next(i for i, s in enumerate(self.cells) if s.lstrip().startswith("!pip install"))
+        launcher = next(i for i, s in enumerate(self.cells) if "run_eval_single.py" in s and "subprocess.Popen" in s)
+        self.assertLess(install, self.index, "the download uses the pinned huggingface_hub")
+        self.assertLess(self.index, launcher)
+        self.assertNotIn("/kaggle/input", self.src, "the cache must not come from whatever is attached")
+        self.assertRegex(self.src, r'(?m)^cache_dir = fetch_eval_cache\(\)$')
+        self.assertRegex(self.src, r'(?m)^os\.environ\["KAGGLE_DATASET_INPUT_DIR"\] = str\(cache_dir\)$')
+
+    def test_fetch_verifies_every_file_and_names_what_differs(self):
+        root = Path(self.tmp.name) / "snapshot"
+        path_in_repo = _literal(self.src, "EVAL_CACHE_PATH")
+        cache = root / path_in_repo
+        cache.mkdir(parents=True)
+        names = sorted(self._expected_files())
+        hashes = {}
+        for i, name in enumerate(names):
+            body = (f"{i}\n" + "\n".join(UNICODE_OUTPUTS) + "\n").encode("utf-8")
+            (cache / name).write_bytes(body)
+            hashes[name] = hashlib.sha256(body).hexdigest()
+        calls = []
+
+        def snapshot_download(**kwargs):
+            calls.append(kwargs)
+            return str(root)
+
+        ns = {
+            "hashlib": hashlib, "Path": Path, "snapshot_download": snapshot_download,
+            "EVAL_CACHE_REPO": _literal(self.src, "EVAL_CACHE_REPO"), "EVAL_CACHE_PATH": path_in_repo,
+            "EVAL_CACHE_REVISION": _literal(self.src, "EVAL_CACHE_REVISION"), "EVAL_CACHE_SHA256": hashes,
+        }
+        exec(_functions(self.src, "file_sha256", "fetch_eval_cache"), ns)
+        self.assertEqual(ns["fetch_eval_cache"](), cache)
+        self.assertEqual(calls[0], {
+            "repo_id": "legesher/language-decoded-experiments", "repo_type": "dataset",
+            "revision": ns["EVAL_CACHE_REVISION"], "allow_patterns": [f"{path_in_repo}/*"],
+        })
+        changed, missing = names[0], names[-1]
+        (cache / changed).write_bytes((cache / changed).read_bytes() + b" ")
+        (cache / missing).unlink()
+        with self.assertRaises(RuntimeError) as raised:
+            ns["fetch_eval_cache"]()
+        message = str(raised.exception)
+        self.assertIn(f"{changed}: SHA-256 differs", message)
+        self.assertIn(f"{missing}: missing", message)
+        for untouched in names[1:-1]:
+            self.assertNotIn(f"  {untouched}:", message)
 
 
 class PreprocessPinTests(unittest.TestCase):

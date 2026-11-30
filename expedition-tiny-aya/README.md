@@ -121,6 +121,8 @@ Each Phase 3 session directory (e.g. `phase3/conditions/condition-5-ur-5k/seed42
 - `*_summary_*.json` — inference-time extractor accuracies (frozen).
 - `*_summary_reparsed_*.json` — **refined extractor accuracies + per-cell deltas. Cite these.**
 
+`phase3/eval-cache/` on the same dataset holds the input every session reads; see [Input cache](evaluation/README.md#input-cache).
+
 ---
 
 ## Reproducing the Phase 3 refined numbers
@@ -128,7 +130,7 @@ Each Phase 3 session directory (e.g. `phase3/conditions/condition-5-ur-5k/seed42
 Top-level path:
 
 1. **Datasets and adapters** are public on Hugging Face. Pulling `legesher/language-decoded-data` and `legesher/language-decoded-lora` is enough to retrain or re-evaluate any condition from scratch.
-2. **Evaluation** runs through `evaluation/scripts/evaluate.ipynb` against the four Phase 3 benchmarks ([`facebook/xnli`](https://huggingface.co/datasets/facebook/xnli), [`INK-USC/xcsr`](https://huggingface.co/datasets/INK-USC/xcsr), [`mteb/sib200`](https://huggingface.co/datasets/mteb/sib200), [`facebook/belebele`](https://huggingface.co/datasets/facebook/belebele)) on the full `template{1,2} × data_lang × instr_lang` matrix.
+2. **Evaluation** runs through `evaluation/scripts/evaluate.ipynb` against the four Phase 3 benchmarks ([`facebook/xnli`](https://huggingface.co/datasets/facebook/xnli), [`INK-USC/xcsr`](https://huggingface.co/datasets/INK-USC/xcsr), [`mteb/sib200`](https://huggingface.co/datasets/mteb/sib200), [`facebook/belebele`](https://huggingface.co/datasets/facebook/belebele)) on the full `template{1,2} × data_lang × instr_lang` matrix. Every session reads one published input cache (benchmark rows, prompts and token ids), which the notebook downloads at a fixed revision from `phase3/eval-cache/` on `language-decoded-experiments`; [`evaluation/README.md`](evaluation/README.md#input-cache) says how to download and use it yourself.
 3. **Refined post-hoc scoring** is applied by running [`evaluation/scripts/reparse_results.py`](evaluation/scripts/reparse_results.py) over the `_results_*.json` outputs; this produces the `_summary_reparsed_*.json` siblings and stamps `_extractor_provenance` (with a `content_sha256` of the extractor source) into every reparsed summary.
 4. **Cross-session tables** are rebuilt with the `evaluation/scripts/build_*.py` scripts (comparison, framework, vs-baseline, correct-via-constant). Outputs are the `cells.tsv` / `vs_baseline_cells.tsv` / framework views / `conclusion_flips.tsv` files on the HF dataset.
 
