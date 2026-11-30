@@ -652,12 +652,19 @@ class BuildWiringTests(unittest.TestCase):
             r = rsr.Refresh(args)
             seen: dict[str, tuple[str, ...]] = {}
 
+            self.order: list[str] = []
+
             def fake_run(script, *argv, env=None):
                 seen[Path(script).name] = argv
+                self.order.append(Path(script).name)
                 return ""
 
+            def fake_diff():
+                self.order.append("_diff_tables")
+                return []
+
             with mock.patch("huggingface_hub.snapshot_download"), mock.patch.object(r, "_run", side_effect=fake_run), \
-                 mock.patch.object(r, "_diff_tables", return_value=[]), mock.patch("builtins.print"):
+                 mock.patch.object(r, "_diff_tables", side_effect=fake_diff), mock.patch("builtins.print"):
                 r.build()
         return seen
 
@@ -669,6 +676,12 @@ class BuildWiringTests(unittest.TestCase):
                 argv = seen[script]
                 self.assertIn("--provisional", argv)
                 self.assertEqual(sorted(argv[argv.index("--provisional") + 1 :]), sorted(patterns))
+
+    def test_the_significance_table_is_built_before_the_tables_are_diffed(self):
+        # Built after the diff, it would never be compared with main or uploaded.
+        self._commands([])
+        self.assertLess(self.order.index("build_significance.py"), self.order.index("_diff_tables"))
+        self.assertGreater(self.order.index("build_significance.py"), self.order.index("build_vs_baseline.py"))
 
     def test_no_patterns_means_no_provisional_flag(self):
         seen = self._commands([])

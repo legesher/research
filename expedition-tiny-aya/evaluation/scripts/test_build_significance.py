@@ -265,6 +265,18 @@ class CorrectionTests(unittest.TestCase):
         np.testing.assert_allclose(out["paired_p_bh"], [0.03, 0.04, 0.04])
         self.assertEqual(list(out["sig_holm_paired"]), ["*", "*", "*"])
 
+    def test_the_two_markers_are_read_from_their_own_columns(self):
+        # Holm: .03*2 and max(.06, .04) = .06, .06. Benjamini-Hochberg:
+        # .03*2/1 = .06 and .04*2/2 = .04, running minimum .04, .04.
+        df = pd.DataFrame(
+            {"benchmark": ["csqa", "csqa"], "instr": ["es", "es"], "paired_boot_p": [0.03, 0.04]}
+        )
+        out = sig.add_corrections(df)
+        np.testing.assert_allclose(out["paired_p_holm"], [0.06, 0.06])
+        np.testing.assert_allclose(out["paired_p_bh"], [0.04, 0.04])
+        self.assertEqual(list(out["sig_holm_paired"]), ["", ""])
+        self.assertEqual(list(out["sig_bh_paired"]), ["*", "*"])
+
     def test_markers_are_set_only_below_the_five_percent_level(self):
         df = pd.DataFrame(
             {"benchmark": ["csqa", "csqa"], "instr": ["es", "es"], "paired_boot_p": [0.03, 0.2]}
@@ -276,23 +288,31 @@ class CorrectionTests(unittest.TestCase):
 
 
 class PairedBootstrapTests(unittest.TestCase):
-    def _run(self, diffs, n_boot=20000, seed=7):
-        return sig.paired_bootstrap(np.asarray(diffs, dtype=float), n_boot, np.random.default_rng(seed))
+    """``sums`` are per-item integer sums of the paired differences over the
+    item's runs; ``denom`` turns a sum into the item's mean difference."""
 
-    def test_a_constant_difference_has_a_zero_width_interval(self):
-        lo, hi, p = self._run([1.0] * 50)
+    def _run(self, sums, denom=1, n_boot=20000, seed=7):
+        return sig.paired_bootstrap(np.asarray(sums), n_boot, np.random.default_rng(seed), denom=denom)
+
+    def test_a_constant_difference_has_a_zero_width_interval_and_the_smallest_p(self):
+        lo, hi, p = self._run([1] * 50)
         self.assertEqual((lo, hi), (1.0, 1.0))
-        self.assertLess(p, 0.001)
+        # No resampled mean is at or below zero, so the tail is the +1 alone.
+        self.assertEqual(p, 2 / 20001)
 
     def test_no_difference_anywhere_gives_zero_interval_and_p_of_one(self):
-        self.assertEqual(self._run([0.0] * 50), (0.0, 0.0, 1.0))
+        self.assertEqual(self._run([0] * 50), (0.0, 0.0, 1.0))
+
+    def test_the_divisor_scales_the_interval_and_not_the_p_value(self):
+        lo, hi, p = self._run([3] * 50, denom=6)
+        self.assertEqual((lo, hi), (0.5, 0.5))
+        self.assertEqual(p, 2 / 20001)
 
     def test_interval_matches_the_normal_approximation_for_a_known_spread(self):
         # 1,000 items: 300 at +1, 200 at -1, 500 at 0. Mean 0.1, variance
         # 0.5 - 0.01 = 0.49, standard error 0.7 / sqrt(1000) = 0.02214, so the
         # 95% interval is 0.1 -/+ 1.96 * 0.02214 = [0.0566, 0.1434].
-        diffs = [1.0] * 300 + [-1.0] * 200 + [0.0] * 500
-        lo, hi, p = self._run(diffs)
+        lo, hi, p = self._run([1] * 300 + [-1] * 200 + [0] * 500)
         self.assertAlmostEqual(lo, 0.0566, delta=0.002)
         self.assertAlmostEqual(hi, 0.1434, delta=0.002)
         self.assertLess(p, 0.001)
@@ -300,21 +320,48 @@ class PairedBootstrapTests(unittest.TestCase):
     def test_matches_resampling_the_items_directly(self):
         # Independent oracle: draw item indices with replacement and average.
         gen = np.random.default_rng(11)
-        diffs = gen.choice([-1.0, -0.5, 0.0, 0.5, 1.0], size=300, p=[0.1, 0.1, 0.5, 0.15, 0.15])
-        lo, hi, _ = self._run(diffs)
-        idx = np.random.default_rng(99).integers(0, len(diffs), size=(20000, len(diffs)))
-        direct = diffs[idx].mean(axis=1)
+        sums = gen.choice([-2, -1, 0, 1, 2], size=300, p=[0.1, 0.1, 0.5, 0.15, 0.15])
+        lo, hi, _ = self._run(sums, denom=2)
+        idx = np.random.default_rng(99).integers(0, len(sums), size=(20000, len(sums)))
+        direct = (sums / 2)[idx].mean(axis=1)
         d_lo, d_hi = np.percentile(direct, [2.5, 97.5])
         tol = 0.05 * (d_hi - d_lo)
         self.assertAlmostEqual(lo, d_lo, delta=tol)
         self.assertAlmostEqual(hi, d_hi, delta=tol)
 
+    def test_the_p_value_is_twice_the_smaller_tail(self):
+        # Two items, sums 1 and 0. A resample of two has total 0 with
+        # probability 1/4, so the lower tail is 1/4 and the two-sided p is
+        # 1/2. A one-sided p-value would be 1/4.
+        _, _, p = self._run([1, 0])
+        self.assertAlmostEqual(p, 0.5, delta=0.02)
+
+    def test_a_resample_that_sums_to_exactly_zero_counts_in_both_tails(self):
+        # Six items in sixths (3 seeds x 2 templates): five at +1/6, one at
+        # -5/6. A resample holds k copies of the -5 item with k ~ Bin(6, 1/6)
+        # and totals 6 - 6k: positive for k = 0 (0.335), exactly zero for
+        # k = 1 (0.402), negative otherwise (0.263). The zero belongs to both
+        # tails, so the smaller tail is 0.665 and p is 1. Held as floats,
+        # 5 * (1/6) - 5/6 is -1.1e-16, the zero falls in one tail only, the
+        # smaller tail becomes 0.335 and p drops to 0.67.
+        self.assertNotEqual(5 * (1 / 6) - 5 / 6, 0.0)
+        for seed in range(3):
+            with self.subTest(seed=seed):
+                lo, hi, p = self._run([1] * 5 + [-5], denom=6, seed=seed)
+                self.assertEqual(p, 1.0)
+                self.assertLess(lo, 0)
+                self.assertGreater(hi, 0)
+
+    def test_fractional_differences_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "integer"):
+            self._run([0.5, 1.0, 0.0])
+
     def test_same_seed_gives_the_same_interval(self):
-        diffs = [1.0] * 30 + [-1.0] * 20 + [0.0] * 50
-        self.assertEqual(self._run(diffs, seed=3), self._run(diffs, seed=3))
+        sums = [1] * 30 + [-1] * 20 + [0] * 50
+        self.assertEqual(self._run(sums, seed=3), self._run(sums, seed=3))
 
     def test_an_interval_that_straddles_zero_is_not_significant(self):
-        lo, hi, p = self._run([1.0] * 26 + [-1.0] * 24 + [0.0] * 50)
+        lo, hi, p = self._run([1] * 26 + [-1] * 24 + [0] * 50)
         self.assertLess(lo, 0)
         self.assertGreater(hi, 0)
         self.assertGreater(p, 0.05)
@@ -323,7 +370,7 @@ class PairedBootstrapTests(unittest.TestCase):
         # p < 0.05 exactly when the 95% interval excludes zero.
         for n_pos in (45, 40, 30, 24):
             with self.subTest(n_pos=n_pos):
-                lo, hi, p = self._run([1.0] * n_pos + [-1.0] * 20 + [0.0] * (80 - n_pos))
+                lo, hi, p = self._run([1] * n_pos + [-1] * 20 + [0] * (80 - n_pos))
                 self.assertEqual(p < 0.05, lo > 0 or hi < 0, (lo, hi, p))
 
 
@@ -402,6 +449,131 @@ class ItemJoinTests(TempRoot):
         with self.assertRaisesRegex(sig.ItemJoinError, r"row 1"):
             paired(fx)
 
+    def test_every_identity_field_of_every_registered_benchmark_is_checked(self):
+        for bench in rsr.BENCHMARKS:
+            for field in sig.ITEM_ID_FIELDS[bench]:
+                with self.subTest(benchmark=bench, field=field), tempfile.TemporaryDirectory() as d:
+                    cell = (bench, "ur", "ur")
+                    fx = Fixture(
+                        Path(d),
+                        {
+                            (*BASE, 1, *cell): _first(6, self.N),
+                            ("condition-2-ur-5k", "42", 1, *cell): _first(8, self.N),
+                        },
+                    )
+                    items = fx.files[("condition-2-ur-5k", "42", 1)][cell_key(1, *cell)]
+                    # One combining mark more on one field of one row.
+                    items[4][field] += "\u0651"
+                    fx.write()
+                    with self.assertRaisesRegex(sig.ItemJoinError, r"row 4"):
+                        paired(fx)
+
+    def test_the_fixture_texts_still_carry_their_joiner_and_marks(self):
+        # Guards the fixtures themselves against an editor that normalises
+        # or strips invisible characters.
+        self.assertIn("\u200d", TEXTS[1])
+        self.assertIn("\u05b8", TEXTS[2])
+        self.assertIn("\u0651", TEXTS[3])
+        for text in TEXTS:
+            with self.subTest(text=text):
+                self.assertFalse(text.isascii())
+
+    def test_a_table_row_listed_twice_is_refused(self):
+        fx = self._fixture()
+        cells = pd.concat([fx.cells(), fx.cells()], ignore_index=True)
+        with self.assertRaisesRegex(ValueError, r"listed more than once.*condition-2-ur-5k"):
+            paired(fx, cells)
+
+    def test_an_accuracy_that_is_missing_from_the_cells_table_raises(self):
+        fx = self._fixture()
+        for col in ("cond_rep", "baseline_rep"):
+            with self.subTest(column=col):
+                cells = fx.cells()
+                cells[col] = float("nan")
+                with self.assertRaisesRegex(ValueError, r"refined accuracy"):
+                    paired(fx, cells)
+
+    def test_an_accuracy_one_item_off_at_xnli_size_raises(self):
+        n = sig.N_EXAMPLES["xnli"]
+        cell = ("xnli", "ur", "ur")
+        fx = Fixture(
+            self.root,
+            {
+                (*BASE, 1, *cell): _first(2000, n),
+                ("condition-2-ur-5k", "42", 1, *cell): _first(2100, n),
+            },
+        )
+        cells = fx.cells()
+        self.assertEqual(len(paired(fx, cells, n_examples=sig.N_EXAMPLES)[0]), 1)
+        cells["cond_rep"] = round(2101 / n, 4)
+        with self.assertRaisesRegex(ValueError, r"condition-2-ur-5k/seed42.*refined accuracy"):
+            paired(fx, cells, n_examples=sig.N_EXAMPLES)
+
+    def test_parse_failure_rates_in_the_table_are_checked_when_present(self):
+        cell = ("xnli", "ur", "ur")
+        base = [True] * 4 + [False] * 5 + [None] * 3
+        cond = [True] * 6 + [False] * 5 + [None] * 1
+        fx = Fixture(self.root, {(*BASE, 1, *cell): base, ("condition-2-ur-5k", "42", 1, *cell): cond})
+        cells = fx.cells()
+        cells["baseline_pf_rep"] = 0.25
+        cells["cond_pf_rep"] = round(1 / 12, 4)
+        self.assertEqual(len(paired(fx, cells)[0]), 1)
+        wrong = cells.assign(cond_pf_rep=0.25)
+        with self.assertRaisesRegex(ValueError, r"condition-2-ur-5k/seed42.*parse-failure rate.*0\.0833.*0\.25"):
+            paired(fx, wrong)
+        wrong = cells.assign(baseline_pf_rep=float("nan"))
+        with self.assertRaisesRegex(ValueError, r"baseline/seednone.*parse-failure rate"):
+            paired(fx, wrong)
+
+    def test_template_names_written_as_template1_are_accepted(self):
+        fx = self._fixture()
+        cells = fx.cells()
+        cells["template"] = "template1"
+        self.assertEqual(one(paired(fx, cells)[0], condition="condition-2-ur-5k")["mcnemar_n_runs"], 1)
+
+    def test_a_cell_missing_a_template_the_table_carries_is_refused(self):
+        # Both cells have one seed. One lacks template 2, which the other has.
+        a, b = ("sib200", "ur", "ur"), ("csqa", "ur", "ur")
+        outcomes = {}
+        for t in (1, 2):
+            for cell in (a, b):
+                outcomes[(*BASE, t, *cell)] = _first(6, self.N)
+                outcomes[("condition-2-ur-5k", "42", t, *cell)] = _first(8, self.N)
+        fx = Fixture(self.root, outcomes)
+        cells = fx.cells()
+        cells = cells[~((cells.benchmark == "csqa") & (cells.template == 2))]
+        with self.assertRaisesRegex(ValueError, r"condition-2-ur-5k csqa.*templates \[1\].*\[1, 2\]"):
+            paired(fx, cells)
+
+    def test_cells_in_a_results_file_that_the_table_does_not_list_are_reported(self):
+        a, b = ("sib200", "ur", "ur"), ("csqa", "ur", "ur")
+        outcomes = {}
+        for cell in (a, b):
+            outcomes[(*BASE, 1, *cell)] = _first(6, self.N)
+            outcomes[("condition-2-ur-5k", "42", 1, *cell)] = _first(8, self.N)
+        fx = Fixture(self.root, outcomes)
+        cells = fx.cells()
+        notes: list[str] = []
+        self.assertEqual(len(paired(fx, cells, notes=notes)[0]), 2)
+        self.assertEqual(notes, [])
+        self.assertEqual(len(paired(fx, cells[cells.benchmark == "sib200"], notes=notes)[0]), 1)
+        self.assertEqual(len(notes), 1)
+        self.assertRegex(notes[0], r"condition-2-ur-5k/seed42.*1 cell.*template1_csqa_data=ur_instr=ur")
+
+    def test_a_provisional_pattern_that_matches_no_session_is_reported(self):
+        fx = self._fixture()
+        notes: list[str] = []
+        paired(fx, provisional=["condition-2-ur-5k/seed42", "*-20k/seed123"], notes=notes)
+        self.assertEqual(len(notes), 1)
+        self.assertRegex(notes[0], r"\*-20k/seed123.*no session")
+
+    def test_a_single_pattern_given_as_a_string_is_one_pattern(self):
+        fx = self._fixture()
+        cells, _ = paired(fx, provisional="condition-2-ur-20k/seed42")
+        self.assertEqual(cells.iloc[0]["provisional"], "no")
+        cells, _ = paired(fx, provisional="condition-2-ur-5k/seed42")
+        self.assertEqual(cells.iloc[0]["provisional"], "42")
+
     def test_a_cell_the_results_file_lacks_raises_instead_of_dropping_the_row(self):
         fx = self._fixture()
         self._rewrite(fx, "condition-2-ur-5k", "42", lambda _, body: body.pop(cell_key(1, "sib200", "ur", "ur")))
@@ -413,6 +585,18 @@ class ItemJoinTests(TempRoot):
         self._rewrite(fx, *BASE, lambda _, body: body.pop(cell_key(1, "sib200", "ur", "ur")))
         with self.assertRaisesRegex(sig.ItemJoinError, r"baseline/seednone.*template1_sib200_data=ur_instr=ur"):
             paired(fx)
+
+    def test_a_pinned_revision_is_used_for_every_results_file(self):
+        fx = self._fixture()
+        revisions = []
+
+        def fake_download(repo_id, filename, repo_type=None, revision=None, **_):
+            revisions.append(revision)
+            return str(fx.root.joinpath(*filename.split("/")[2:]))
+
+        with mock.patch("huggingface_hub.hf_hub_download", side_effect=fake_download):
+            sig.build_paired(fx.cells(), results_root=None, n_examples=None, n_boot=200, revision="abc123")
+        self.assertEqual(revisions, ["abc123", "abc123"])
 
     def test_a_missing_results_file_raises_and_names_the_session(self):
         fx = self._fixture()
@@ -461,14 +645,18 @@ class ItemJoinTests(TempRoot):
         fx = self._fixture()
         seen = []
 
-        def fake_download(repo_id, filename, repo_type=None, **_):
+        revisions = []
+
+        def fake_download(repo_id, filename, repo_type=None, revision=None, **_):
             seen.append((repo_id, filename, repo_type))
+            revisions.append(revision)
             parts = filename.split("/")
             return str(fx.root.joinpath(*parts[2:]))
 
         with mock.patch("huggingface_hub.hf_hub_download", side_effect=fake_download):
             cells, _ = sig.build_paired(fx.cells(), results_root=None, n_examples=None, n_boot=200)
         self.assertEqual(len(cells), 1)
+        self.assertEqual(revisions, [None, None])
         self.assertIn(
             (
                 "legesher/language-decoded-experiments",
@@ -572,6 +760,8 @@ class PairedCellTests(TempRoot):
         self.assertEqual(row["per_seed_delta_pp"], "42=+15.00;123=-5.00")
         self.assertEqual(row["seed_signs_agree"], "no")
         self.assertEqual(row["evidence_label"], "replicated")
+        # The effect size pools both runs: 11 of 20 against 10 of 20.
+        self.assertAlmostEqual(row["cohens_h"], sig.cohens_h(0.55, 0.5), places=4)
 
     def test_a_seed_with_no_difference_does_not_count_as_agreeing(self):
         cell = ("sib200", "en", "es")
@@ -582,6 +772,109 @@ class PairedCellTests(TempRoot):
         }
         row = one(paired(Fixture(self.root, outcomes))[0], condition="condition-2-es-5k")
         self.assertEqual(row["seed_signs_agree"], "no")
+
+    def test_templates_that_disagree_in_sign_are_flagged_and_listed(self):
+        # Template 1 gains 8 of 40 items, template 2 loses 2: the pooled
+        # delta is positive, but only one template carries it.
+        cell = ("belebele", "ur", "ur")
+        outcomes = {
+            (*BASE, 1, *cell): _first(20, 40),
+            (*BASE, 2, *cell): _first(20, 40),
+            (self.COND, "42", 1, *cell): _first(28, 40),
+            (self.COND, "42", 2, *cell): _first(18, 40),
+        }
+        row = one(paired(Fixture(self.root, outcomes))[0], condition=self.COND)
+        self.assertEqual(row["paired_delta_pp"], 7.5)
+        self.assertEqual(row["per_template_delta_pp"], "1=+20.00;2=-5.00")
+        self.assertEqual(row["template_signs_agree"], "no")
+
+    def test_templates_that_agree_in_sign_are_marked_so(self):
+        cell = ("belebele", "ur", "ur")
+        outcomes = {
+            (*BASE, 1, *cell): _first(20, 40),
+            (*BASE, 2, *cell): _first(20, 40),
+            (self.COND, "42", 1, *cell): _first(28, 40),
+            (self.COND, "42", 2, *cell): _first(24, 40),
+        }
+        row = one(paired(Fixture(self.root, outcomes))[0], condition=self.COND)
+        self.assertEqual(row["per_template_delta_pp"], "1=+20.00;2=+10.00")
+        self.assertEqual(row["template_signs_agree"], "yes")
+
+    def test_a_single_template_cell_has_no_template_agreement(self):
+        cell = ("belebele", "ur", "ur")
+        outcomes = {
+            (*BASE, 1, *cell): _first(20, 40),
+            (self.COND, "42", 1, *cell): _first(28, 40),
+        }
+        row = one(paired(Fixture(self.root, outcomes))[0], condition=self.COND)
+        self.assertEqual(row["per_template_delta_pp"], "1=+20.00")
+        self.assertEqual(row["template_signs_agree"], "one-template")
+
+    def test_a_run_significant_against_the_cell_delta_is_counted(self):
+        # Seed 42 gains 30 of 100 items, seed 123 loses 10: the pooled delta
+        # is +10 pp, one run is significant with it (30 against 0
+        # discordant) and one against it (0 against 10, p = 2 / 2**10).
+        cell = ("belebele", "ur", "ur")
+        outcomes = {
+            (*BASE, 1, *cell): _first(50, 100),
+            (self.COND, "42", 1, *cell): _first(80, 100),
+            (self.COND, "123", 1, *cell): _first(40, 100),
+        }
+        row = one(paired(Fixture(self.root, outcomes))[0], condition=self.COND)
+        self.assertEqual(row["paired_delta_pp"], 10.0)
+        self.assertEqual((row["mcnemar_n_sig_05"], row["mcnemar_n_sig_05_against"]), (1, 1))
+        self.assertEqual(row["seed_signs_agree"], "no")
+        self.assertAlmostEqual(row["mcnemar_p_min"], 2 * 0.5**30, delta=1e-12)
+        self.assertAlmostEqual(row["mcnemar_p_max"], 2 * 0.5**10, delta=1e-6)
+
+    def test_runs_that_all_point_one_way_count_none_against(self):
+        cell = ("belebele", "ur", "ur")
+        outcomes = {
+            (*BASE, 1, *cell): _first(50, 100),
+            (self.COND, "42", 1, *cell): _first(80, 100),
+            (self.COND, "123", 1, *cell): _first(70, 100),
+        }
+        row = one(paired(Fixture(self.root, outcomes))[0], condition=self.COND)
+        self.assertEqual((row["mcnemar_n_sig_05"], row["mcnemar_n_sig_05_against"]), (2, 0))
+
+    def test_a_seed_whose_templates_cancel_exactly_does_not_count_as_agreeing(self):
+        # Seed 42 gains 5 items under template 1 and loses 5 under template 2:
+        # its delta is exactly zero. Seed 123 gains under both.
+        cell = ("belebele", "ur", "ur")
+        outcomes = {
+            (*BASE, 1, *cell): _first(450, 900),
+            (*BASE, 2, *cell): _first(450, 900),
+            (self.COND, "42", 1, *cell): _first(455, 900),
+            (self.COND, "42", 2, *cell): _first(445, 900),
+            (self.COND, "123", 1, *cell): _first(460, 900),
+            (self.COND, "123", 2, *cell): _first(455, 900),
+        }
+        row = one(paired(Fixture(self.root, outcomes))[0], condition=self.COND)
+        self.assertEqual(row["per_seed_delta_pp"], "42=+0.00;123=+0.83")
+        self.assertEqual(row["seed_signs_agree"], "no")
+
+    def test_a_six_run_cell_with_no_net_difference_has_a_p_of_one(self):
+        # 3 seeds x 2 templates, 60 items. Every run moves 6 items, half up
+        # and half down, on a different set of items per run, so the per-item
+        # sums are sixths and the pooled delta is exactly zero.
+        cell = ("belebele", "ur", "ur")
+        n = 60
+        base = [i % 2 == 0 for i in range(n)]
+        outcomes = {(*BASE, 1, *cell): base, (*BASE, 2, *cell): base}
+        k = 0
+        for seed in ("42", "123", "456"):
+            for t in (1, 2):
+                run = list(base)
+                for j in range(6):
+                    i = (k * 6 + j) % n
+                    run[i] = not run[i]
+                outcomes[(self.COND, seed, t, *cell)] = run
+                k += 1
+        row = one(paired(Fixture(self.root, outcomes), n_boot=5000)[0], condition=self.COND)
+        self.assertEqual(row["paired_delta_pp"], 0.0)
+        self.assertEqual(row["paired_boot_p"], 1.0)
+        self.assertEqual(row["mcnemar_n_sig_05"], 0)
+        self.assertEqual(row["mcnemar_n_sig_05_against"], 0)
 
     def test_a_single_seed_cell_is_preliminary_and_has_no_seed_agreement(self):
         cell = ("sib200", "ur", "ur")
@@ -921,14 +1214,14 @@ class LegacyRowTests(unittest.TestCase):
 
 
 class WrittenTableTests(TempRoot):
-    def _run_main(self, seeds=("42", "123"), extra=()):
+    def _run_main(self, seeds=("42", "123"), extra=(), n=None, templates=(1, 2), capture=False):
         cell = ("sib200", "ur", "ur")
-        n = sig.N_EXAMPLES["sib200"]
+        n = sig.N_EXAMPLES["sib200"] if n is None else n
         outcomes = {}
-        for t in (1, 2):
-            outcomes[(*BASE, t, *cell)] = _first(100, n)
+        for t in templates:
+            outcomes[(*BASE, t, *cell)] = _first(n // 2, n)
             for k, seed in enumerate(seeds):
-                outcomes[("condition-2-ur-5k", seed, t, *cell)] = _first(120 + 4 * k, n)
+                outcomes[("condition-2-ur-5k", seed, t, *cell)] = _first(n // 2 + 20 + 4 * k, n)
         fx = Fixture(self.root / "results", outcomes)
         tables = self.root / "tables"
         tables.mkdir()
@@ -936,8 +1229,11 @@ class WrittenTableTests(TempRoot):
         out = self.root / "out"
         argv = ["--cells", str(tables / "vs_baseline_cells.tsv"), "--results-root", str(fx.root),
                 "--out-dir", str(out), "--n-boot", "500", *extra]  # fmt: skip
-        with mock.patch.object(sig, "_scipy_stats", return_value=fake_stats()), mock.patch("builtins.print"):
+        with mock.patch.object(sig, "_scipy_stats", return_value=fake_stats()), \
+             mock.patch("builtins.print") as printed:
             sig.main(argv)
+        if capture:
+            return "\n".join(" ".join(str(a) for a in call.args) for call in printed.call_args_list)
         return out
 
     def test_existing_columns_keep_their_names_and_order_and_the_new_ones_follow(self):
@@ -968,9 +1264,25 @@ class WrittenTableTests(TempRoot):
         self.assertEqual(table.iloc[0]["seed_signs_agree"], "one-seed")
         self.assertEqual(table.iloc[0]["one_sample_p"], "")
 
-    def test_a_paired_delta_that_disagrees_with_the_legacy_delta_is_refused(self):
-        with mock.patch.object(sig, "DELTA_TOLERANCE_PP", -1.0), self.assertRaisesRegex(ValueError, "paired delta"):
-            self._run_main()
+    def test_a_paired_delta_that_disagrees_with_the_per_cell_delta_is_refused(self):
+        keys = {"condition": ["condition-2-ur-5k"], "benchmark": ["sib200"], "data": ["ur"], "instr": ["ur"]}
+        agree = pd.DataFrame({**keys, "delta_pp": [10.78], "paired_delta_pp": [10.79]})
+        sig.check_paired_against_per_cell(agree)
+        differ = pd.DataFrame({**keys, "delta_pp": [10.78], "paired_delta_pp": [11.28]})
+        with self.assertRaisesRegex(ValueError, r"paired delta.*condition-2-ur-5k.*10\.78.*11\.28"):
+            sig.check_paired_against_per_cell(differ)
+
+    def test_the_item_count_is_checked_when_the_table_is_built(self):
+        with self.assertRaisesRegex(ValueError, r"sib200.*100 items.*204"):
+            self._run_main(n=100)
+
+    def test_a_table_without_both_registered_templates_is_refused(self):
+        with self.assertRaisesRegex(ValueError, r"templates \[1\].*\[1, 2\]"):
+            self._run_main(templates=(1,))
+
+    def test_notes_are_printed(self):
+        out = self._run_main(extra=["--provisional", "*-20k/seed123"], capture=True)
+        self.assertRegex(out, r"note: .*\*-20k/seed123.*no session")
 
 
 if __name__ == "__main__":

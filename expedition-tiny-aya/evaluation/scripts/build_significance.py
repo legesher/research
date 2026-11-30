@@ -16,12 +16,17 @@ vs_baseline_cells.tsv before it is used.
                          difference is averaged over the cell's (seed,
                          template) runs, each run paired with the baseline
                          run of the same template; the delta is the mean
-                         over items.
+                         over items. It can differ from delta_pp by 0.01,
+                         because delta_pp is computed from the table's
+                         four-decimal accuracies.
   paired_ci_lo_pp /    : 95% percentile interval from a paired bootstrap
   paired_ci_hi_pp        over items. An item is resampled together with all
                          of its seed and template outcomes, so runs of the
                          same item are never treated as independent.
   paired_boot_p        : two-sided bootstrap p-value for a zero delta.
+                         The bounds are rounded to 0.01 pp, so read
+                         significance from the p-value or the markers: a
+                         bound can print as 0.0 beside a p-value below 0.05.
   paired_p_holm        : paired_boot_p after Holm's correction within the
                          cell's benchmark x instruction-language family.
   paired_p_bh          : paired_boot_p after the Benjamini-Hochberg
@@ -36,11 +41,16 @@ vs_baseline_cells.tsv before it is used.
                          over runs (condition-only correct, baseline-only
                          correct), the smallest and largest per-run p-value,
                          and the number of runs significant at 0.05 in the
-                         direction of the cell delta. The per-run rows are
+                         direction of the cell delta and against it. The
+                         per-run rows, with each run's parsed share, are
                          in significance_paired_runs.tsv.
   per_seed_delta_pp    : the paired delta of each seed, ``seed=value`` pairs.
   seed_signs_agree     : ``yes`` when every seed's delta has the same sign,
                          ``no`` otherwise, ``one-seed`` for a single seed.
+  per_template_delta_pp: the paired delta under each prompt template,
+                         ``template=value`` pairs.
+  template_signs_agree : the same reading across templates
+                         (``one-template`` for a single template).
   evidence_label       : ``preliminary`` for a cell with one seed,
                          ``replicated`` otherwise.
   provisional          : ``no``, or the seeds of the cell whose session
@@ -56,24 +66,33 @@ vs_baseline_cells.tsv before it is used.
                          that is parse rate (xnli_parse_term_pp, the change
                          in parsed_share / 3) and the part that is edge
                          (xnli_edge_delta_pp, with its own paired interval
-                         and p-value). The two parts sum to paired_delta_pp.
-                         An XNLI delta that is significant while its edge
-                         interval includes zero is a change in how often
-                         the model emits a label, not in how well it tells
-                         the labels apart.
+                         and p-value, which is not corrected for multiple
+                         comparisons). The two parts sum to paired_delta_pp
+                         up to rounding. Where an XNLI delta is significant
+                         and its edge interval includes zero, what is shown
+                         is a change in how often the model emits a label;
+                         a change in how well it tells the labels apart is
+                         not shown.
 
 Which column supports a paper-grade claim: ``paired_delta_pp`` with its
 interval, significant under ``sig_holm_paired``, on a cell whose
 ``evidence_label`` is ``replicated``, whose ``provisional`` is ``no`` and
-whose ``seed_signs_agree`` is ``yes``. ``sig_bh_paired`` is the more lenient
-table-wide reading. A ``preliminary`` or provisional cell can be reported,
-but not as a final result.
+whose ``seed_signs_agree`` is ``yes``. ``sig_bh_paired`` is the table-wide
+reading and is usually the more lenient one. A ``preliminary`` or provisional
+cell can be reported, but not as a final result. Such a claim is about these
+trained adapters on the benchmark's items. Sign agreement across two or
+three seeds is weak evidence about the training recipe itself: two seeds
+agree by chance half the time. Where ``template_signs_agree`` is ``no`` or
+``mcnemar_n_sig_05_against`` is above zero, the pooled delta averages runs
+that moved in opposite directions and should be reported with that spread.
 
 What the interval does and does not cover: it measures uncertainty from the
-finite set of test items, given the seeds that were trained. It is not an
-interval over fine-tuning seeds. Two or three seeds cannot support one, so
-seed-to-seed variation is shown by ``per_seed_delta_pp`` and
-``seed_signs_agree`` (and by cross-seed-variance.tsv).
+finite set of test items, given the seeds that were trained and the two
+prompt templates. It is not an interval over fine-tuning seeds or over
+prompt wordings. Two or three seeds and two templates cannot support one,
+so that variation is shown by the ``per_seed_*`` and ``per_template_*``
+columns (and by cross-seed-variance.tsv), and it is often larger than the
+interval.
 
 Per-cell columns (kept for existing readers; directional evidence only)
 -----------------------------------------------------------------------
@@ -109,7 +128,8 @@ Input: phase3/analysis/refined-tables/vs_baseline_cells.tsv on HF (the
        per-row results files of every session that table lists, from HF
        (about 1.9 GB, cached by huggingface_hub) or from a local directory
        laid out like ``phase3/conditions`` (``--results-root`` or
-       PHASE3_RESULTS_ROOT). A session or cell the table lists and the
+       PHASE3_RESULTS_ROOT). ``--revision`` pins both Hub reads to one
+       state of the dataset. A session or cell the table lists and the
        results do not carry is an error, never a dropped row.
 
 Reproducibility: the bootstrap is seeded per cell (``--boot-seed`` and the
@@ -117,7 +137,8 @@ cell's own key), so a cell's interval does not depend on which other cells
 are in the table. Bootstrap columns are stable for a given numpy version;
 another version may move the last digit.
 
-scipy is needed only for the two t-tests and is imported when they run.
+scipy is needed only for the three per-cell tests and is imported when they
+run.
 
 Usage:
     python expedition-tiny-aya/evaluation/scripts/build_significance.py
@@ -145,12 +166,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from refresh_seed_results import is_provisional, session_paths
+from refresh_seed_results import PHASE3_ROOT, TEMPLATES, is_provisional, session_paths
 from reparse_results import _load_extractors
 
 HF_REPO_ID = "legesher/language-decoded-experiments"
 HF_REPO_TYPE = "dataset"
-HF_CONDITIONS_ROOT = "phase3/conditions"
 HF_VS_BASELINE_CELLS = "phase3/analysis/refined-tables/vs_baseline_cells.tsv"
 
 OUT_DIR = Path(os.environ.get("PHASE3_ANALYSIS_TABLES_DIR",
@@ -186,8 +206,11 @@ BOOT_SEED = 20261130
 # vs_baseline_cells.tsv carries accuracies at four decimals.
 ACC_TOLERANCE = 5e-5 + 1e-9
 # delta_pp is computed from those rounded accuracies, the paired delta from
-# the per-example rows; both are then rounded to two decimals.
+# the per-example rows; both are then rounded to two decimals, so the two
+# columns can differ by 0.01 and no more.
 DELTA_TOLERANCE_PP = 0.025
+
+RUN_KEYS = ["condition", "seed", "template", "benchmark", "data", "instr"]
 
 CELL_KEYS = ["condition", "benchmark", "data", "instr"]
 PAIRED_COLUMNS = [
@@ -207,8 +230,11 @@ PAIRED_COLUMNS = [
     "mcnemar_p_min",
     "mcnemar_p_max",
     "mcnemar_n_sig_05",
+    "mcnemar_n_sig_05_against",
     "per_seed_delta_pp",
     "seed_signs_agree",
+    "per_template_delta_pp",
+    "template_signs_agree",
     "evidence_label",
     "provisional",
 ]
@@ -237,6 +263,8 @@ RUN_COLUMNS = [
     "n_cond_only",
     "n_base_only",
     "mcnemar_p",
+    "baseline_parsed_share",
+    "cond_parsed_share",
     "provisional",
 ]
 
@@ -246,16 +274,16 @@ class ItemJoinError(ValueError):
 
 
 def _scipy_stats():
-    """scipy.stats, imported on first use: only the two t-tests need it, so
-    the module and the paired statistics work without scipy installed."""
+    """scipy.stats, imported on first use: only the per-cell tests need it,
+    so the module and the paired statistics work without scipy installed."""
     from scipy import stats
 
     return stats
 
 
-def load_cells(path: Path | None = None) -> pd.DataFrame:
+def load_cells(path: Path | None = None, revision: str | None = None) -> pd.DataFrame:
     """Load vs_baseline_cells.tsv (``path`` if given, else PHASE3_TABLES_DIR
-    if set, else HF) and coerce delta columns to float."""
+    if set, else HF at ``revision``) and coerce delta columns to float."""
     local_dir = os.environ.get("PHASE3_TABLES_DIR")
     if path is not None:
         cached = Path(path)
@@ -272,6 +300,7 @@ def load_cells(path: Path | None = None) -> pd.DataFrame:
             repo_id=HF_REPO_ID,
             repo_type=HF_REPO_TYPE,
             filename=HF_VS_BASELINE_CELLS,
+            revision=revision,
         )
     df = pd.read_csv(cached, sep="\t", dtype={"seed": str})
     for c in ("delta_orig", "delta_rep"):
@@ -468,30 +497,39 @@ def bh_adjust(pvals) -> np.ndarray:
 
 
 def paired_bootstrap(
-    diffs: np.ndarray, n_boot: int, rng: np.random.Generator, alpha: float = ALPHA
+    sums, n_boot: int, rng: np.random.Generator, denom: int = 1, alpha: float = ALPHA
 ) -> tuple[float, float, float]:
     """Percentile interval and two-sided p-value for the mean of per-item
     paired differences, resampling items with replacement.
 
-    ``diffs`` holds one value per item: the condition-minus-baseline
-    difference averaged over that item's (seed, template) runs. Resampling
-    the value resamples the item with all of its runs.
+    ``sums`` holds one integer per item: the condition-minus-baseline
+    difference summed over that item's (seed, template) runs. ``denom`` is
+    what a sum is divided by to give the item's mean difference (the number
+    of runs). Resampling a sum resamples the item with all of its runs.
 
-    The differences take few distinct values, so drawing ``len(diffs)``
-    items with replacement is the same as drawing the count of each
-    distinct value from a multinomial. That is what is done here; it gives
-    the distribution of direct index resampling without building an
+    The sums take few distinct values, so drawing ``len(sums)`` items with
+    replacement is the same as drawing the count of each distinct value
+    from a multinomial. That is what is done here; it gives the
+    distribution of direct index resampling without building an
     ``n_boot x n_items`` index array.
 
-    The p-value is twice the smaller tail share of resampled means at or
-    beyond zero, with the usual +1 so it is never exactly zero. Its floor
-    is 2 / (n_boot + 1)."""
-    values, counts = np.unique(np.asarray(diffs, dtype=float), return_counts=True)
+    Resampled totals stay in integers until the interval is scaled. A
+    total of exactly zero then counts in both tails, as it must; sixths
+    held as floats would turn those zeros into +/-1e-17 and bias the
+    p-value low.
+
+    The p-value is twice the smaller share of resampled means at or beyond
+    zero, with the usual +1 so it is never exactly zero. Its floor is
+    2 / (n_boot + 1)."""
+    arr = np.asarray(sums)
+    ints = arr.astype(np.int64)
+    if not np.array_equal(ints, arr):
+        raise ValueError("paired_bootstrap needs integer per-item sums; pass the divisor as denom")
+    values, counts = np.unique(ints, return_counts=True)
     n = int(counts.sum())
-    draws = rng.multinomial(n, counts / n, size=n_boot)
-    means = draws @ values / n
-    lo, hi = np.percentile(means, [100 * alpha / 2, 100 * (1 - alpha / 2)])
-    tail = min(int(np.count_nonzero(means <= 0)), int(np.count_nonzero(means >= 0)))
+    totals = rng.multinomial(n, counts / n, size=n_boot) @ values
+    lo, hi = np.percentile(totals, [100 * alpha / 2, 100 * (1 - alpha / 2)]) / (n * denom)
+    tail = min(int(np.count_nonzero(totals <= 0)), int(np.count_nonzero(totals >= 0)))
     p = min(1.0, 2 * (tail + 1) / (n_boot + 1))
     return float(lo), float(hi), float(p)
 
@@ -505,7 +543,10 @@ def cell_rng(boot_seed: int, *cell: str) -> np.random.Generator:
 def add_corrections(df: pd.DataFrame) -> pd.DataFrame:
     """Add the multiple-comparison columns for ``paired_boot_p``: Holm
     within each benchmark x instruction-language family, Benjamini-Hochberg
-    across every row, and a ``*`` marker where each is below 0.05."""
+    across every row, and a ``*`` marker where each is below 0.05.
+
+    The corrections are computed from ``paired_boot_p`` as stored (four
+    significant digits), so a reader can recompute them from the table."""
     out = df.copy()
     out["paired_p_holm"] = np.nan
     for _, idx in out.groupby(["benchmark", "instr"], sort=False).groups.items():
@@ -546,17 +587,20 @@ def results_remote_path(cond: str, seed: str, template: int) -> str:
     raise ValueError(f"{cond}/seed{seed}: no results file is defined for template {template}")
 
 
-def fetch_results(remote: str, results_root: Path | None) -> Path:
+def fetch_results(remote: str, results_root: Path | None, revision: str | None = None) -> Path:
     """Local path of a results file: under ``results_root`` (laid out like
-    ``phase3/conditions``) when given, else downloaded from the Hub."""
+    ``phase3/conditions``) when given, else downloaded from the Hub at
+    ``revision`` (default: main)."""
     if results_root is not None:
-        local = Path(results_root).joinpath(*remote.split("/")[len(HF_CONDITIONS_ROOT.split("/")):])
+        local = Path(results_root).joinpath(*remote.split("/")[len(PHASE3_ROOT.split("/")):])
         if not local.exists():
             raise FileNotFoundError(f"per-example results not found: {local}")
         return local
     from huggingface_hub import hf_hub_download
 
-    return Path(hf_hub_download(repo_id=HF_REPO_ID, repo_type=HF_REPO_TYPE, filename=remote))
+    return Path(
+        hf_hub_download(repo_id=HF_REPO_ID, repo_type=HF_REPO_TYPE, filename=remote, revision=revision)
+    )
 
 
 def load_session_cells(path: Path) -> dict[str, list[dict]]:
@@ -613,12 +657,17 @@ def _load_run(
     data: str,
     instr: str,
     expected_acc: float,
+    expected_parse_failure: float | None,
     n_examples: dict | None,
     extractors: dict,
 ) -> tuple[list[tuple], np.ndarray, np.ndarray]:
     """One (session, cell): its item keys and per-row outcomes, after
     checking the cell exists, has the benchmark's item count, and reproduces
-    the accuracy vs_baseline_cells.tsv carries for it."""
+    the accuracy (and, when the table carries it, the parse-failure rate)
+    vs_baseline_cells.tsv has for it.
+
+    The comparisons are written as ``not (difference <= tolerance)`` so a
+    missing value in the table fails them instead of passing."""
     key = _cell_key(template, benchmark, data, instr)
     items = loaded.get(key)
     if items is None:
@@ -637,11 +686,18 @@ def _load_run(
             )
     correct, parsed = refined_outcomes(items, benchmark, extractors)
     acc = float(correct.mean())
-    if abs(acc - expected_acc) > ACC_TOLERANCE:
+    if not (abs(acc - expected_acc) <= ACC_TOLERANCE):
         raise ValueError(
             f"{session} {key}: refined accuracy recomputed from the per-example rows is {acc:.4f}, "
             f"but vs_baseline_cells.tsv has {expected_acc:.4f}"
         )
+    if expected_parse_failure is not None:
+        parse_failure = 1.0 - float(parsed.mean())
+        if not (abs(parse_failure - expected_parse_failure) <= ACC_TOLERANCE):
+            raise ValueError(
+                f"{session} {key}: parse-failure rate recomputed from the per-example rows is "
+                f"{parse_failure:.4f}, but vs_baseline_cells.tsv has {expected_parse_failure:.4f}"
+            )
     return keys, correct, parsed
 
 
@@ -653,6 +709,8 @@ def build_paired(
     provisional=(),
     n_boot: int = N_BOOT,
     boot_seed: int = BOOT_SEED,
+    revision: str | None = None,
+    notes: list[str] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Paired statistics for every cell of ``cells`` (the rows of
     vs_baseline_cells.tsv).
@@ -661,32 +719,47 @@ def build_paired(
     data, instr) with CELL_KEYS + PAIRED_COLUMNS + XNLI_COLUMNS, and one row
     per (condition, seed, template, cell) with RUN_COLUMNS.
 
-    Per-row results are read from ``results_root`` or the Hub. Anything the
-    cells table lists that the results do not carry, or carry differently
-    (a missing file or cell, another item count, different items, another
-    accuracy), raises. ``n_examples=None`` skips the item-count check."""
+    Per-row results are read from ``results_root`` or the Hub (at
+    ``revision``). Anything the cells table lists that the results do not
+    carry, or carry differently (a missing file or cell, another item
+    count, different items, another accuracy or parse-failure rate), raises,
+    as does a row listed twice or a cell missing a template the table
+    carries. ``n_examples=None`` skips the item-count check.
+
+    Things worth a reader's attention that are not errors are appended to
+    ``notes``: cells present in a condition's results file that the table
+    does not list, and ``provisional`` patterns that match no session."""
     extractors = _load_extractors()
-    patterns = set(provisional)
+    patterns = {provisional} if isinstance(provisional, str) else set(provisional)
+    notes = [] if notes is None else notes
     df = cells[cells.condition != BASELINE].copy()
     df["seed"] = df["seed"].astype(str)
     df["template"] = df["template"].map(_template_number)
+    dup = df[df.duplicated(RUN_KEYS, keep=False)]
+    if len(dup):
+        raise ValueError(
+            "vs_baseline_cells.tsv rows listed more than once (a run would be counted twice): "
+            f"{dup[RUN_KEYS].head(2).to_dict('records')}"
+        )
+    has_pf = {"cond_pf_rep", "baseline_pf_rep"} <= set(df.columns)
+    table_templates = sorted(int(t) for t in df["template"].unique())
 
     # Baseline: one run per template, shared by every condition.
     base_session = f"{BASELINE}/seed{BASELINE_SEED}"
     base: dict[tuple, tuple] = {}
     for template, sub in df.groupby("template", sort=True):
         loaded = load_session_cells(
-            fetch_results(results_remote_path(BASELINE, BASELINE_SEED, template), results_root)
+            fetch_results(results_remote_path(BASELINE, BASELINE_SEED, template), results_root, revision)
         )
         for r in sub.drop_duplicates(["benchmark", "data", "instr"]).itertuples(index=False):
             base[(template, r.benchmark, r.data, r.instr)] = _load_run(
                 base_session, loaded, template, r.benchmark, r.data, r.instr,
-                float(r.baseline_rep), n_examples, extractors,
+                float(r.baseline_rep), float(r.baseline_pf_rep) if has_pf else None, n_examples, extractors,
             )  # fmt: skip
     # An item's outcomes are averaged across templates, so the templates
     # must carry the same items in the same order.
     first_template: dict[tuple, int] = {}
-    for (template, *cell), (keys, _, _) in sorted(base.items()):
+    for (template, *cell), (keys, _, _) in sorted(base.items(), key=lambda kv: kv[0]):
         ref = first_template.setdefault(tuple(cell), template)
         if template != ref:
             check_item_join(
@@ -698,27 +771,61 @@ def build_paired(
     runs: dict[tuple, list[tuple]] = {}
     for (cond, seed, template), sub in df.groupby(["condition", "seed", "template"], sort=True):
         session = f"{cond}/seed{seed}"
-        loaded = load_session_cells(fetch_results(results_remote_path(cond, seed, template), results_root))
+        loaded = load_session_cells(
+            fetch_results(results_remote_path(cond, seed, template), results_root, revision)
+        )
+        listed = set()
         for r in sub.itertuples(index=False):
+            key = _cell_key(template, r.benchmark, r.data, r.instr)
+            listed.add(key)
             keys, correct, parsed = _load_run(
                 session, loaded, template, r.benchmark, r.data, r.instr,
-                float(r.cond_rep), n_examples, extractors,
+                float(r.cond_rep), float(r.cond_pf_rep) if has_pf else None, n_examples, extractors,
             )  # fmt: skip
             base_keys, base_correct, base_parsed = base[(template, r.benchmark, r.data, r.instr)]
-            check_item_join(
-                keys, base_keys, f"{session} {_cell_key(template, r.benchmark, r.data, r.instr)}", base_session
-            )
+            check_item_join(keys, base_keys, f"{session} {key}", base_session)
             runs.setdefault((cond, r.benchmark, r.data, r.instr), []).append(
                 (seed, template, correct, parsed, base_correct, base_parsed)
             )
+        unlisted = sorted(set(loaded) - listed)
+        if unlisted:
+            notes.append(
+                f"{session} template{template}: {len(unlisted)} cell{'s' if len(unlisted) != 1 else ''} in the "
+                f"results file not listed in vs_baseline_cells.tsv, so not tested (first: {unlisted[0]})"
+            )
+
+    sessions = {(c, s) for c, s in zip(df["condition"], df["seed"])}
+    for pattern in sorted(patterns):
+        if not any(is_provisional(c, s, {pattern}) for c, s in sessions):
+            notes.append(f"provisional pattern {pattern!r} matches no session in the table")
 
     cell_rows, run_rows = [], []
-    for (cond, benchmark, data, instr), cell_runs in sorted(runs.items()):
+    for (cond, benchmark, data, instr), cell_runs in sorted(runs.items(), key=lambda kv: kv[0]):
         cell_rows.append(
-            _paired_cell(cond, benchmark, data, instr, cell_runs, patterns, n_boot, boot_seed, run_rows)
+            _paired_cell(
+                cond, benchmark, data, instr, cell_runs, table_templates, patterns, n_boot, boot_seed, run_rows
+            )
         )
     cell_table = add_corrections(pd.DataFrame(cell_rows))[CELL_KEYS + PAIRED_COLUMNS + XNLI_COLUMNS]
     return cell_table, pd.DataFrame(run_rows, columns=RUN_COLUMNS)
+
+
+def _spread(sums: dict, n_per_key: int) -> str:
+    """``key=value`` pairs in percentage points, for the per-seed and
+    per-template columns. ``sums`` are integer item counts (net items
+    gained) and ``n_per_key`` the item-runs behind each."""
+    return ";".join(f"{k}={_nz(round(v / n_per_key * 100, 2)):+.2f}" for k, v in sums.items())
+
+
+def _signs_agree(sums: dict, single: str) -> str:
+    """``yes`` when every net count has the same strict sign, ``no``
+    otherwise (a net of exactly zero agrees with nothing), ``single`` when
+    there is only one. Decided on integers, so a seed whose templates
+    cancel is a zero and not a rounding residue."""
+    values = list(sums.values())
+    if len(values) == 1:
+        return single
+    return "yes" if all(v > 0 for v in values) or all(v < 0 for v in values) else "no"
 
 
 def _paired_cell(
@@ -727,6 +834,7 @@ def _paired_cell(
     data: str,
     instr: str,
     cell_runs: list[tuple],
+    table_templates: list[int],
     patterns: set[str],
     n_boot: int,
     boot_seed: int,
@@ -736,63 +844,60 @@ def _paired_cell(
     per-run McNemar rows are appended to ``run_rows``."""
     where = f"{cond} {benchmark} data={data} instr={instr}"
     seeds = sorted({r[0] for r in cell_runs}, key=_seed_sort_key)
-    templates_of = {s: sorted(r[1] for r in cell_runs if r[0] == s) for s in seeds}
-    for s in seeds[1:]:
-        if templates_of[s] != templates_of[seeds[0]]:
+    for s in seeds:
+        templates = sorted(r[1] for r in cell_runs if r[0] == s)
+        if templates != table_templates:
             raise ValueError(
-                f"{where}: seed {s} has templates {templates_of[s]}, seed {seeds[0]} has "
-                f"{templates_of[seeds[0]]}; the paired difference needs the same templates for every seed"
+                f"{where}: seed {s} has templates {templates}, but the table carries templates "
+                f"{table_templates}; the paired difference needs every template for every seed"
             )
     cell_runs = sorted(cell_runs, key=lambda r: (_seed_sort_key(r[0]), r[1]))
     n_runs = len(cell_runs)
     n_items = len(cell_runs[0][2])
 
-    # Integer sums over runs keep the per-item differences exact: the
-    # accuracy difference in units of 1/n_runs, the edge difference
-    # (3 * correct - parsed) in units of 1/(3 * n_runs).
+    # Everything that decides a sign or a tail is kept in integers: the
+    # per-item accuracy difference summed over runs (units of 1/n_runs),
+    # the per-item edge difference 3 * correct - parsed summed over runs
+    # (units of 1/(3 * n_runs)), and the net items gained per seed and
+    # per template.
     acc_sum = np.zeros(n_items, dtype=np.int64)
     edge_sum = np.zeros(n_items, dtype=np.int64)
-    per_seed: dict[str, list[float]] = {s: [] for s in seeds}
-    cond_accs, base_accs, cond_parsed, base_parsed_shares, run_ps = [], [], [], [], []
-    n_cond_only_total = n_base_only_total = 0
-    run_stats = []
+    seed_net = {s: 0 for s in seeds}
+    template_net = {t: 0 for t in table_templates}
+    cond_accs, base_accs, cond_shares, base_shares, run_stats = [], [], [], [], []
     for seed, template, correct, parsed, base_correct, base_parsed in cell_runs:
         c, b = correct.astype(np.int64), base_correct.astype(np.int64)
         acc_sum += c - b
         edge_sum += (3 * c - parsed.astype(np.int64)) - (3 * b - base_parsed.astype(np.int64))
         n_cond_only = int(np.count_nonzero(correct & ~base_correct))
         n_base_only = int(np.count_nonzero(~correct & base_correct))
-        p_run = mcnemar_exact(n_cond_only, n_base_only)
-        cond_acc, base_acc = float(correct.mean()), float(base_correct.mean())
-        per_seed[seed].append(cond_acc - base_acc)
-        cond_accs.append(cond_acc)
-        base_accs.append(base_acc)
-        cond_parsed.append(float(parsed.mean()))
-        base_parsed_shares.append(float(base_parsed.mean()))
-        run_ps.append(p_run)
-        n_cond_only_total += n_cond_only
-        n_base_only_total += n_base_only
-        run_stats.append((seed, template, base_acc, cond_acc, n_cond_only, n_base_only, p_run))
+        seed_net[seed] += n_cond_only - n_base_only
+        template_net[template] += n_cond_only - n_base_only
+        cond_accs.append(float(correct.mean()))
+        base_accs.append(float(base_correct.mean()))
+        cond_shares.append(float(parsed.mean()))
+        base_shares.append(float(base_parsed.mean()))
+        run_stats.append(
+            (seed, template, base_accs[-1], cond_accs[-1], n_cond_only, n_base_only,
+             mcnemar_exact(n_cond_only, n_base_only), base_shares[-1], cond_shares[-1])
+        )  # fmt: skip
 
-    diffs = acc_sum / n_runs
-    delta = float(diffs.mean())
-    lo, hi, p_boot = paired_bootstrap(diffs, n_boot, cell_rng(boot_seed, cond, benchmark, data, instr))
-    cond_acc, base_acc = float(np.mean(cond_accs)), float(np.mean(base_accs))
-    seed_delta = {s: float(np.mean(v)) for s, v in per_seed.items()}
-    if len(seeds) == 1:
-        signs_agree = "one-seed"
-    elif all(v > 0 for v in seed_delta.values()) or all(v < 0 for v in seed_delta.values()):
-        signs_agree = "yes"
-    else:
-        signs_agree = "no"
-    prov = [s for s in seeds if is_provisional(cond, s, patterns)]
-    direction = np.sign(delta)
-    n_sig = sum(
-        1
-        for (_, _, _, _, n_c, n_b, p_run) in run_stats
-        if p_run < ALPHA and direction != 0 and np.sign(n_c - n_b) == direction
+    net = int(acc_sum.sum())
+    direction = (net > 0) - (net < 0)
+    delta = net / (n_items * n_runs)
+    lo, hi, p_boot = paired_bootstrap(
+        acc_sum, n_boot, cell_rng(boot_seed, cond, benchmark, data, instr), denom=n_runs
     )
-    for seed, template, b_acc, c_acc, n_c, n_b, p_run in run_stats:
+    cond_acc, base_acc = float(np.mean(cond_accs)), float(np.mean(base_accs))
+    prov = [s for s in seeds if is_provisional(cond, s, patterns)]
+    # Runs significant on their own, with the cell delta and against it. A
+    # run against it means the pooled delta hides a seed or a template that
+    # moved the other way.
+    run_ps = [r[6] for r in run_stats]
+    sig_signs = [(r[4] > r[5]) - (r[4] < r[5]) for r in run_stats if r[6] < ALPHA]
+    n_sig = sum(1 for sign in sig_signs if direction != 0 and sign == direction)
+    n_sig_against = sum(1 for sign in sig_signs if direction != 0 and sign == -direction)
+    for seed, template, b_acc, c_acc, n_c, n_b, p_run, b_share, c_share in run_stats:
         run_rows.append(
             {
                 "condition": cond,
@@ -804,10 +909,14 @@ def _paired_cell(
                 "n_items": n_items,
                 "baseline_acc": round(b_acc, 4),
                 "cond_acc": round(c_acc, 4),
-                "delta_pp": _nz(round((c_acc - b_acc) * 100, 2)),
+                "delta_pp": _nz(round((n_c - n_b) / n_items * 100, 2)),
                 "n_cond_only": n_c,
                 "n_base_only": n_b,
+                # Can underflow to 0.0 on an extreme split of several
+                # thousand discordant items; that is a p-value below 1e-300.
                 "mcnemar_p": _sig4(p_run),
+                "baseline_parsed_share": round(b_share, 4),
+                "cond_parsed_share": round(c_share, 4),
                 "provisional": "yes" if seed in prov else "no",
             }
         )
@@ -824,13 +933,16 @@ def _paired_cell(
         "paired_boot_p": _sig4(p_boot),
         "cohens_h": _nz(round(cohens_h(cond_acc, base_acc), 4)),
         "mcnemar_n_runs": n_runs,
-        "mcnemar_cond_only": n_cond_only_total,
-        "mcnemar_base_only": n_base_only_total,
+        "mcnemar_cond_only": sum(r[4] for r in run_stats),
+        "mcnemar_base_only": sum(r[5] for r in run_stats),
         "mcnemar_p_min": _sig4(min(run_ps)),
         "mcnemar_p_max": _sig4(max(run_ps)),
         "mcnemar_n_sig_05": n_sig,
-        "per_seed_delta_pp": ";".join(f"{s}={_nz(round(v * 100, 2)):+.2f}" for s, v in seed_delta.items()),
-        "seed_signs_agree": signs_agree,
+        "mcnemar_n_sig_05_against": n_sig_against,
+        "per_seed_delta_pp": _spread(seed_net, n_items * len(table_templates)),
+        "seed_signs_agree": _signs_agree(seed_net, "one-seed"),
+        "per_template_delta_pp": _spread(template_net, n_items * len(seeds)),
+        "template_signs_agree": _signs_agree(template_net, "one-template"),
         "evidence_label": "preliminary" if len(seeds) == 1 else "replicated",
         "provisional": ",".join(prov) if prov else "no",
         **{c: np.nan for c in XNLI_COLUMNS},
@@ -840,10 +952,9 @@ def _paired_cell(
         # with balanced gold, an answer that ignores the item scores
         # parsed_share / 3, so the accuracy delta splits into a parse-rate
         # term and an edge term. The edge delta gets its own paired interval.
-        share_c, share_b = float(np.mean(cond_parsed)), float(np.mean(base_parsed_shares))
-        edge_diffs = edge_sum / (3 * n_runs)
+        share_c, share_b = float(np.mean(cond_shares)), float(np.mean(base_shares))
         e_lo, e_hi, e_p = paired_bootstrap(
-            edge_diffs, n_boot, cell_rng(boot_seed, cond, benchmark, data, instr, "edge")
+            edge_sum, n_boot, cell_rng(boot_seed, cond, benchmark, data, instr, "edge"), denom=3 * n_runs
         )
         row.update(
             xnli_parsed_share_base=round(share_b, 4),
@@ -851,12 +962,26 @@ def _paired_cell(
             xnli_parse_term_pp=_nz(round((share_c - share_b) / 3 * 100, 2)),
             xnli_edge_base=_nz(round(base_acc - share_b / 3, 4)),
             xnli_edge_cond=_nz(round(cond_acc - share_c / 3, 4)),
-            xnli_edge_delta_pp=_nz(round(float(edge_diffs.mean()) * 100, 2)),
+            xnli_edge_delta_pp=_nz(round(int(edge_sum.sum()) / (3 * n_runs * n_items) * 100, 2)),
             xnli_edge_ci_lo_pp=_nz(round(e_lo * 100, 2)),
             xnli_edge_ci_hi_pp=_nz(round(e_hi * 100, 2)),
             xnli_edge_boot_p=_sig4(e_p),
         )
     return row
+
+
+def check_paired_against_per_cell(out: pd.DataFrame) -> None:
+    """Raise if the paired delta and the per-cell ``delta_pp`` of any row
+    differ by more than rounding allows. They are the same quantity
+    computed two ways (per-example rows, and the table's four-decimal
+    accuracies), so a larger gap means the two halves of the table are not
+    describing the same runs."""
+    off = out[~((out["paired_delta_pp"] - out["delta_pp"]).abs() <= DELTA_TOLERANCE_PP)]
+    if len(off):
+        raise ValueError(
+            "paired delta disagrees with delta_pp for "
+            f"{off[CELL_KEYS + ['delta_pp', 'paired_delta_pp']].head(3).to_dict('records')}"
+        )
 
 
 def build_table(
@@ -866,13 +991,23 @@ def build_table(
     provisional=(),
     n_boot: int = N_BOOT,
     boot_seed: int = BOOT_SEED,
+    revision: str | None = None,
+    notes: list[str] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """significance.tsv and significance_paired_runs.tsv as data frames:
     the per-cell-accuracy columns followed by the paired columns."""
+    expected_templates = sorted(_template_number(t) for t in TEMPLATES)
+    table_templates = sorted({_template_number(t) for t in cells["template"].unique()})
+    if table_templates != expected_templates:
+        raise ValueError(
+            f"vs_baseline_cells.tsv carries templates {table_templates}, but the evaluation uses "
+            f"{expected_templates}"
+        )
     legacy = legacy_rows(cells)
     paired, runs = build_paired(
-        cells, results_root, provisional=provisional, n_boot=n_boot, boot_seed=boot_seed
-    )
+        cells, results_root, provisional=provisional, n_boot=n_boot, boot_seed=boot_seed,
+        revision=revision, notes=notes,
+    )  # fmt: skip
     out = legacy.merge(paired, on=CELL_KEYS, how="left", validate="one_to_one")
     missing = out[out["paired_n_items"].isna()]
     if len(missing) or len(out) != len(paired):
@@ -880,13 +1015,11 @@ def build_table(
             f"paired statistics cover {len(paired)} cells but the per-cell table has {len(out)}; "
             f"first cell without them: {missing[CELL_KEYS].head(1).to_dict('records')}"
         )
-    off = out[(out["paired_delta_pp"] - out["delta_pp"]).abs() > DELTA_TOLERANCE_PP]
-    if len(off):
-        raise ValueError(
-            "paired delta disagrees with delta_pp for "
-            f"{off[CELL_KEYS + ['delta_pp', 'paired_delta_pp']].head(3).to_dict('records')}"
-        )
-    for col in ("paired_n_items", "mcnemar_n_runs", "mcnemar_cond_only", "mcnemar_base_only", "mcnemar_n_sig_05"):
+    check_paired_against_per_cell(out)
+    for col in (
+        "paired_n_items", "mcnemar_n_runs", "mcnemar_cond_only", "mcnemar_base_only",
+        "mcnemar_n_sig_05", "mcnemar_n_sig_05_against",
+    ):  # fmt: skip
         out[col] = out[col].astype(int)
     return out, runs
 
@@ -897,7 +1030,7 @@ def main(argv: list[str] | None = None) -> None:
         "--cells",
         type=Path,
         default=None,
-        help="Local vs_baseline_cells.tsv (default: PHASE3_TABLES_DIR if set, else Hugging Face main).",
+        help="Local vs_baseline_cells.tsv (default: PHASE3_TABLES_DIR if set, else Hugging Face).",
     )
     parser.add_argument(
         "--results-root",
@@ -905,6 +1038,12 @@ def main(argv: list[str] | None = None) -> None:
         default=Path(os.environ["PHASE3_RESULTS_ROOT"]) if os.environ.get("PHASE3_RESULTS_ROOT") else None,
         help="Directory laid out like phase3/conditions holding the per-row results files "
         "(default: PHASE3_RESULTS_ROOT if set, else download from Hugging Face).",
+    )
+    parser.add_argument(
+        "--revision",
+        default=None,
+        help="Hugging Face revision (commit, branch or tag) to read the cells table and the results "
+        "files from, so a rebuild can be pinned to one state of the dataset (default: main).",
     )
     parser.add_argument("--out-dir", type=Path, default=OUT_DIR)
     parser.add_argument(
@@ -918,10 +1057,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--boot-seed", type=int, default=BOOT_SEED)
     args = parser.parse_args(argv)
 
-    df = load_cells(args.cells)
+    df = load_cells(args.cells, args.revision)
+    notes: list[str] = []
     out, runs = build_table(
-        df, args.results_root, provisional=args.provisional, n_boot=args.n_boot, boot_seed=args.boot_seed
-    )
+        df, args.results_root, provisional=args.provisional, n_boot=args.n_boot, boot_seed=args.boot_seed,
+        revision=args.revision, notes=notes,
+    )  # fmt: skip
     n_comparisons = len(out)
     bonferroni_threshold = ALPHA / n_comparisons
 
@@ -933,7 +1074,11 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Wrote {runs_file}  ({len(runs)} runs)")
     print(f"Bonferroni threshold (n={n_comparisons}): p < {bonferroni_threshold:.2e}")
     print(f"Paired bootstrap: {args.n_boot} resamples per cell, seed {args.boot_seed}")
+    source = args.results_root or f"Hugging Face, revision {args.revision or 'main'}"
+    print(f"Per-row results: {source}")
     print(f"Provisional patterns: {sorted(args.provisional) or 'none'}")
+    for note in notes:
+        print(f"note: {note}")
     print()
     print("Summary by benchmark:")
     summary = out.groupby("benchmark").apply(

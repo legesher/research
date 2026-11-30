@@ -79,7 +79,7 @@ python expedition-tiny-aya/evaluation/scripts/build_cross_seed_variance.py \
   --cells /tmp/phase3_refresh/vs_baseline_cells.tsv                        # cross-seed-variance.tsv + cross-seed-variance-by-condition.md
 ```
 
-`build_significance.py` pairs every condition run with the baseline run of the same template, item by item, from the per-row results files (downloaded from the Hub on first use, or read from `--results-root`). It stops if a session, a cell, an item or a recomputed accuracy does not match `vs_baseline_cells.tsv`. Its docstring says which column supports which kind of claim; [`WHEN_REPORTED_NUMBERS_CHANGE.md`](../WHEN_REPORTED_NUMBERS_CHANGE.md) has the short version.
+`build_significance.py` pairs every condition run with the baseline run of the same template, item by item, from the per-row results files (downloaded from the Hub on first use, or read from `--results-root`). It stops if a session, a cell, an item, a recomputed accuracy or a parse-failure rate does not match `vs_baseline_cells.tsv`, and prints a `note:` line for a `--provisional` pattern that matches no session or a results cell the table does not list. `--revision` pins both Hub reads to one commit of the dataset. Its docstring says which column supports which kind of claim; [`WHEN_REPORTED_NUMBERS_CHANGE.md`](../WHEN_REPORTED_NUMBERS_CHANGE.md) has the short version.
 
 ## 2. Upload changed TSVs to HF via single-file PR
 
