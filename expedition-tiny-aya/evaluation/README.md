@@ -43,11 +43,11 @@ The preprocessing notebook caches all 4 dataset languages × 4 instruction-langu
 
 Cells per `(condition, seed)` = 4 benchmarks × 2 templates × dataset-langs × instruction-langs.
 
-Every condition is evaluated at three seeds: 42, 123 and 456. The last two columns link to each `(condition, seed)` folder on Hugging Face: the trained adapter and the uploaded evaluation results. A link works once that adapter or those results are on `main`; until then it returns a 404, and a session whose adapter is not there yet fails to load in the eval notebook. `scripts/refresh_seed_results.py status` reports which sessions are complete, and [Running a new seed](#running-a-new-seed) shows how to run the rest.
+Every condition is evaluated at three seeds: 42, 123 and 456. The last two columns link to each `(condition, seed)` folder on Hugging Face: the trained adapter and the uploaded evaluation results. All 36 adapters and all 37 results folders are on `main` as of 1 December 2026, so every link resolves. For a seed added later, a link works once that adapter or those results are on `main`; until then it returns a 404, and a session whose adapter is not there yet fails to load in the eval notebook. `scripts/refresh_seed_results.py status` reports which sessions are complete, and [Running a new seed](#running-a-new-seed) shows how to run a new one.
 
 **Rule for condition-2/3/5:** instruction language is always English OR the model's trained-on language, regardless of which dataset language we're evaluating against. A condition-2-ur model evaluated on `xnli_zh` gets either English or Urdu instructions, never Chinese — the model wasn't trained to follow Chinese instructions in that condition.
 
-**Adapter locations.** All non-baseline adapters live in one HF repo, `legesher/language-decoded-lora`, organized by base model and condition+seed. The tree below is the expected layout once every seed is trained; seed-456 folders arrive as their adapters are trained, and the adapter links in the table above lead to them:
+**Adapter locations.** All non-baseline adapters live in one HF repo, `legesher/language-decoded-lora`, organized by base model and condition+seed. The tree below is the layout on `main`, and the adapter links in the table above lead to each folder:
 
 ```text
 legesher/language-decoded-lora/
@@ -64,7 +64,7 @@ legesher/language-decoded-lora/
 
 The eval script loads each adapter via `FastLanguageModel.from_pretrained(model_name=LORA_REPO, subfolder=<path>)`. For `baseline`, no subfolder; it loads `CohereLabs/tiny-aya-base` directly.
 
-**Seeds and statistical reporting.** Every condition should be evaluated at all three seeds and reported as mean ± std. The seed-123 sessions of the 20k, cond-3 and cond-5 conditions were all published by 2026-10-18 and are labelled provisional: they were evaluated in a later software environment than the seed-42 sessions, and `analysis/phase-3/cross-seed-variance-by-condition.md` marks them until the drift check between the two environments is resolved. `scripts/refresh_seed_results.py status` lists the current state per session. Aggregation happens offline from the per-`(condition, seed)` summary JSONs.
+**Seeds and statistical reporting.** Every condition is evaluated at all three seeds and reported as mean ± std. The seed-123 sessions of the 20k, cond-3 and cond-5 conditions (October 2026) and their seed-456 sessions (November 2026) were evaluated in later software environments than the seed-42 sessions; the dataset card on Hugging Face describes each. The generated tables carry a `provisional` column that names the seed-123 sessions of those eight conditions (see [`analysis/WHEN_REPORTED_NUMBERS_CHANGE.md`](../analysis/WHEN_REPORTED_NUMBERS_CHANGE.md)). `scripts/refresh_seed_results.py status` lists the current state per session. Aggregation happens offline from the per-`(condition, seed)` summary JSONs.
 
 ## Prompt Templates
 
@@ -128,7 +128,7 @@ rows.loc[0, "input_ids_template1_en"]  # the token ids the model is given
 rows.loc[0, "gold"]                    # the expected answer
 ```
 
-**Checking a copy.** Compare each file's SHA-256 with `cache_manifest.json` in the same folder, or with `EVAL_CACHE_SHA256` in the notebook's session-setup cell. `run_eval_single.py` also compares the first X-CSQA row's token ids with a value held in the script, and every result file records the hash of each cache file it read.
+**Checking a copy.** Compare each file's SHA-256 with `cache_manifest.json` in the same folder, or with `EVAL_CACHE_SHA256` in the notebook's session-setup cell. `run_eval_single.py` also compares the first X-CSQA row's token ids with a value held in the script, and every result file written since the `provenance` block was added records the hash of each cache file it read.
 
 <details>
 <summary>Rebuilding the cache (not part of a normal run)</summary>

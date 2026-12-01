@@ -2,6 +2,10 @@
 
 **Status:** complete (2026-05-25). All 42 Phase-3 summary files (21 sessions × 2 templates, post HF PR #34 coverage close) were re-scored against the extended extractor on `eval/sib200-xnli-extractor` (PR #54); **1,664** (condition × seed × template × benchmark × data × instr) cells compared.
 
+> **Snapshot (note added 2026-12-01).** This page covers the 21 sessions published by 2026-05-25: the baseline and 20 fine-tuned sessions, before seed 123 and seed 456 were added to the 20k, cond-3 and cond-5 conditions. Where a sentence adds the first seed-123 sessions to a count, it says so. Its numbers are kept as written. The tables it links on Hugging Face `main` now hold 37 sessions (2,816 cells, 2,688 condition-versus-baseline comparisons, 76 conclusion flips), so a number here will not match `main`; the 21-session tables are at dataset revision [`05796342a4`](https://huggingface.co/datasets/legesher/language-decoded-experiments/tree/05796342a4a885addce9e6cd30a0447e12acb054/phase3/analysis/refined-tables). The first table of section 3.2 (the `en`, `es` and `ur` rows) and section 8.6 do not match the rollup tables at that revision either; read `summary_by_instr_lang.tsv` and `vs_baseline_by_cond_x_instr.tsv` for those values.
+>
+> **Correction (2026-12-01).** Sections 1, 4 and 8.4 attribute the SIB-200 drop of `condition-2-ur-5k` and `condition-2-ur-20k` under the refined extractor to the `سیاست/تکنالوجی → science/technology` mapping and say the Urdu-tuned model emits that string frequently. The stored answers do not support this. Neither condition gives that answer at any seed (0 of 1,632 answers under Urdu instructions in each of the six sessions); it is a baseline answer (74 times; the "4 correct, 70 wrong" count is the baseline's). The answer that lost its credit is the English compound `science/health`, which the first extractor's Rule A credited as science/technology: 267, 186 and 185 answers under Urdu instructions for the 5k condition at seeds 42, 123 and 456, and 345, 211 and 242 for the 20k condition. The regression counts in §4 are unaffected; the named string is wrong.
+
 Two cell-count denominators recur in this writeup and the figures, both valid at different grains:
 
 - **1,664** = total cells in [`refined-tables/cells.tsv`](https://huggingface.co/datasets/legesher/language-decoded-experiments/resolve/main/phase3/analysis/refined-tables/cells.tsv) — baseline + 12 fine-tuned conditions × all 4 benchmarks. This is the denominator for "how did the extractor extension move scores" questions (§1 headline, §3 by-benchmark / by-instr / by-template / by-condition rollups).
@@ -412,7 +416,7 @@ _See **Figure 4** for the sign-flip slopegraphs:_
 - **Raw model outputs:** `legesher/language-decoded-experiments` on HuggingFace, `phase3/conditions/<condition>/seed<N>/<condition>_seed<N>_results_<template>.json`. 42 files (21 sessions × 2 templates), ~52 MB each, ~2 GB total.
 - **Inference-time-extractor summaries:** sibling `_summary_<template>.json` files in the same paths. Produced at evaluation time by the inference-time extractor (`evaluate.ipynb` cell 3, scoped to canonical English labels). Frozen historical record.
 - **Refined-extractor summaries:** sibling `_summary_reparsed_<template>.json` files. Produced by `reparse_results.py` at commit `c7e2277` on `main` (PR #54 squash) — the merged, self-contained scorer. Uploaded to the HF dataset via HF PR #34 (merged 2026-05-24). Every refined summary's `extractor_provenance.content_sha256` matches `reparse_results.py` at that commit; reviewers reproducing the paper verify this hash against their checkout.
-- **Comparison artefacts:** [`refined-tables/`](refined-tables/):
+- **Comparison artefacts:** [`refined-tables/`](https://huggingface.co/datasets/legesher/language-decoded-experiments/tree/main/phase3/analysis/refined-tables) on Hugging Face:
   - `cells.tsv` — every cell, one row, all deltas (inference-time-extractor view vs refined-extractor view)
   - `summary_by_benchmark.tsv`, `summary_by_instr_lang.tsv`, `summary_by_data_lang.tsv`, `summary_by_condition.tsv`, `summary_by_template.tsv` — single-axis rollups
   - `summary_bench_x_instr.tsv`, `summary_cond_x_bench.tsv` — two-axis crosstabs
@@ -422,7 +426,7 @@ _See **Figure 4** for the sign-flip slopegraphs:_
   - **`framework_template_comparison.tsv`** — Axis 1: template-1 vs template-2 within each (condition, seed) cell, with `matched_instr` and `matched_diagonal` flags
   - **`framework_same_language_comparison.tsv`** — Axis 2: every condition trained on each target language, anchored against baseline + cond-1-en-5k + cond-1-en-20k
   - **`framework_data_volume_comparison.tsv`** — Axis 3: 5k vs 20k pairs within each condition family
-- **Build scripts:** [`build_comparison.py`](../evaluation/scripts/build_comparison.py), [`build_vs_baseline.py`](../evaluation/scripts/build_vs_baseline.py), and [`build_framework_comparison.py`](../evaluation/scripts/build_framework_comparison.py) under `expedition-tiny-aya/evaluation/scripts/`.
+- **Build scripts:** [`build_comparison.py`](../../evaluation/scripts/build_comparison.py), [`build_vs_baseline.py`](../../evaluation/scripts/build_vs_baseline.py), and [`build_framework_comparison.py`](../../evaluation/scripts/build_framework_comparison.py) under `expedition-tiny-aya/evaluation/scripts/`.
 
 ### Reproducibility
 
