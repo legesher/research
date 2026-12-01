@@ -12,7 +12,7 @@ Pull, filter, and package Python source code from The Stack for transpilation.
 
 ## Suggested Pipeline Steps
 
-1. **Stream** Python files from The Stack v1 via HuggingFace (e.g. `stream_the_stack.py`)
+1. **Stream** Python files from The Stack via HuggingFace (`stream_the_stack.py`; it reads `bigcode/the-stack-v2-dedup` by default, the Phase 3 corpus. Phase 2 used The Stack v1)
 2. **Filter** by AST validity, deduplication, length, and license (e.g. `filter_pipeline.py`)
 3. **Batch process** with parallelization for scale (e.g. `batch_processor.py`)
 4. **Package** as HuggingFace Datasets with metadata (e.g. `package_dataset.py`)

@@ -1,10 +1,12 @@
 # XNLI label bias vs learning (CORE-1383)
 
-Verification analysis for two open items flagged in [`paper-verification-review.md`](paper-verification-review.md) (M18 and the §5.4 row): the draft's "rarely predicts the neutral XNLI label" claim, and the [`refined-decision-ledger.md`](refined-decision-ledger.md) Tier-2 observation that every recovered CJK-glued label form is `entailment`. Both are tested here from row-level predictions, and the draft's three-effect decomposition of XNLI gains (§5.4 of [`draft3-integrated.md`](draft3-integrated.md)) is quantified.
+Verification analysis for two open items flagged in `paper-verification-review.md` (M18 and the §5.4 row; that review is not kept in this repository): the draft's "rarely predicts the neutral XNLI label" claim, and the [`refined-decision-ledger.md`](refined-decision-ledger.md) Tier-2 observation that every recovered CJK-glued label form is `entailment`. Both are tested here from row-level predictions, and the draft's three-effect decomposition of XNLI gains (§5.4 of `draft3-integrated.md`, also not kept here) is quantified.
 
 Companion TSV: [`xnli-label-distributions.tsv`](xnli-label-distributions.tsv) (960 rows; this directory). Build script: [`evaluation/scripts/build_xnli_label_bias.py`](../../evaluation/scripts/build_xnli_label_bias.py).
 
 ## Provenance
+
+> **Snapshot (note added 2026-12-01).** Built on 2026-07-09 from the sessions listed below. Seeds 123 and 456 of `condition-5-{ur,es,zh}-5k` were published later and are not in this page or its TSV.
 
 - Run 2026-07-09 against HF main, `legesher/language-decoded-experiments`, per-row files `phase3/conditions/<cond>/seed<N>/<cond>_seed<N>_results_template{1,2}.json`.
 - Conditions and seeds: baseline (seed none), condition-1-en-5k (seeds 42/123/456), condition-2-{ur,es,zh}-5k (seeds 42/123/456), condition-5-{ur,es,zh}-5k (seed 42). 32 results files, 320 XNLI cells, 1,603,200 rows.
