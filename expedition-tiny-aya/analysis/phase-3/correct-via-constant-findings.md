@@ -2,6 +2,8 @@
 
 Companion to [`correct-via-constant-rates.tsv`](https://huggingface.co/datasets/legesher/language-decoded-experiments/resolve/main/phase3/analysis/refined-tables/correct-via-constant-rates.tsv) (on HF; built by [`evaluation/scripts/build_correct_via_constant.py`](../../evaluation/scripts/build_correct_via_constant.py)) — action item F from [`post-refined-action-items.md`](post-refined-action-items.md). Run 2026-05-25 against HF main.
 
+> **Snapshot (note added 2026-12-01).** This page and the table on Hugging Face cover the 21 sessions published by 2026-05-25. The table has not been rebuilt since: the 16 sessions added later (seeds 123 and 456 of the 20k, cond-3 and cond-5 conditions) are not in it. A rebuild at 37 sessions gives 704 rows and reproduces these 416 unchanged.
+
 The TSV holds 416 rows (one per condition × seed × template × data_lang × instr_lang SIB-200 cell, 42 input files). Two parallel metrics:
 
 - **Category-level** (`top_pred_share`, `correct_via_constant_pred_pct`) — model concentrates predictions on one SIB-200 category, regardless of which surface form it uses
@@ -59,7 +61,7 @@ The conditions where constant-output bias actually deserves a paper caveat are *
 | cond-2-es-5k       | seed456 | 2  | es   | es    | 204 | 0.4902 | `Science/Technology`   | 0.7255          | 0.5100        |
 | cond-2-es-5k       | seed123 | 2  | en   | es    | 204 | 0.4902 | `Science/Technology`   | 0.7206          | 0.5100        |
 
-All 10 are template2 (native-prompt). The es-instr cells dominate — cond-5-es-5k and cond-2-es-5k together account for 7 of the top 10. cond-2-es-5k is one of the four conclusion-flip cells (§8.3 of [`phase3-refined-evaluation.md`](phase3-refined-evaluation.md)); the constant-output bias is a plausible mechanism for why the headline cond-vs-baseline gain reverses post-extractor-refinement.
+All 10 are template 2 under a non-English instruction language. The es-instr cells dominate: cond-5-es-5k and cond-2-es-5k together account for 7 of the top 10. cond-2-es-5k is one of the five conclusion-flip cells (§8.3 of [`phase3-refined-evaluation.md`](phase3-refined-evaluation.md)); the constant-output bias is a plausible mechanism for why the headline cond-vs-baseline gain reverses post-extractor-refinement.
 
 ## What this means for the paper
 

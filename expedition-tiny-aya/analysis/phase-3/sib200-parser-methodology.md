@@ -83,7 +83,7 @@ This last point matters: the parser fix is not "tuning the metric to favour our 
 
 ### Reproducibility
 
-All parser changes live in [`scripts/run_eval_single.py`](../../evaluation/scripts/run_eval_single.py) in PR #49. An offline re-parser, [`scripts/reparse_results.py`](../../evaluation/scripts/reparse_results.py), recomputes accuracy and parse-failure rates against any saved `_results_*.json` without GPU inference, so future extractor changes can be validated against historical runs.
+All parser changes live in `run_eval_single.py` (PR #49), which is now written by a cell of [`scripts/evaluate.ipynb`](../../evaluation/scripts/evaluate.ipynb). An offline re-parser, [`scripts/reparse_results.py`](../../evaluation/scripts/reparse_results.py), recomputes accuracy and parse-failure rates against any saved `_results_*.json` without GPU inference, so future extractor changes can be validated against historical runs.
 
 ---
 

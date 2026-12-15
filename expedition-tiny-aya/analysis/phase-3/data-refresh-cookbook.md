@@ -67,7 +67,9 @@ PHASE3_OUT_DIR=/tmp/phase3_refresh \
   python expedition-tiny-aya/evaluation/scripts/build_framework_comparison.py
 ```
 
-These read `_summary_reparsed_*.json` files from HF, aggregate, and emit the ~20 TSVs that live at `phase3/analysis/refined-tables/` on HF. Output lands in `$PHASE3_OUT_DIR`. Verify row counts before proceeding — `wc -l /tmp/phase3_refresh/*.tsv` should match expected (`cells.tsv` has 64 rows per 128-cell session plus the baseline; 1,664 + header for the 21 Phase-3 sessions).
+These read `_summary_reparsed_*.json` files from HF, aggregate, and emit the ~20 TSVs that live at `phase3/analysis/refined-tables/` on HF. Output lands in `$PHASE3_OUT_DIR`. Verify row counts before proceeding: `wc -l /tmp/phase3_refresh/*.tsv` should match expected (`cells.tsv` has one row per cell: 128 for the baseline and each Condition 1 session, 64 for every other session; 2,816 + header for the 37 sessions published by December 2026).
+
+`build_comparison.py` also writes `overall_stats.json`. `refresh_seed_results.py` leaves that file out of its comparison with `main` and does not upload it, and nothing in the refresh rebuilds `correct-via-constant-rates.tsv` (`build_correct_via_constant.py`). Both were last uploaded at 21 sessions; rebuild and upload them by hand when they should follow a refresh.
 
 Two more generated tables depend on `vs_baseline_cells.tsv` and are rebuilt from it:
 

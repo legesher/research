@@ -18,9 +18,9 @@ This in-repo README is the **navigational** entry point — what code lives wher
 
 ## Phase 2 → Phase 3 in one paragraph
 
-The project has run in two phases. **The accompanying paper is Phase 3.** Phase 2 (March 2026 hackathon) trained on `bigcode/the-stack` (v1) with Legesher v0.5.1 / v0.6.0, evaluated on MGSM, X-CSQA, and XNLI, and produced single-seed results scored by an inference-time extractor. Phase 3 re-trained the cond-1, cond-2, and cond-5 adapters from scratch on a cleaner subset of [`bigcode/the-stack-v2-dedup`](https://huggingface.co/datasets/bigcode/the-stack-v2-dedup) with Legesher v0.7.3, added 20k variants and three seeds at 5k, swapped MGSM for **SIB-200** and **Belebele**, and added a **refined post-hoc extractor** for paper-grade scoring on free-form answers. Cond-3's training corpus is unchanged across phases (community-collected raw); Cond-3's adapter was re-trained for Phase 3 on the same dataset. See the [Phase 2 → Phase 3 table](https://huggingface.co/datasets/legesher/language-decoded-experiments#phase-2--phase-3-at-a-glance) on the HF card for the full diff.
+The project has run in two phases. **The accompanying paper is Phase 3.** Phase 2 (March 2026 hackathon) trained on `bigcode/the-stack` (v1) with Legesher v0.5.1 / v0.6.0, evaluated on MGSM, X-CSQA, and XNLI, and produced single-seed results scored by an inference-time extractor. Phase 3 re-trained the cond-1, cond-2, and cond-5 adapters from scratch on a cleaner subset of [`bigcode/the-stack-v2-dedup`](https://huggingface.co/datasets/bigcode/the-stack-v2-dedup) with Legesher v0.7.3, added 20k variants and three seeds for every condition, swapped MGSM for **SIB-200** and **Belebele**, and added a **refined post-hoc extractor** for paper-grade scoring on free-form answers. Cond-3's training corpus is unchanged across phases (community-collected raw); Cond-3's adapter was re-trained for Phase 3 on the same dataset. See the [Phase 2 → Phase 3 table](https://huggingface.co/datasets/legesher/language-decoded-experiments#phase-2--phase-3-at-a-glance) on the HF card for the full diff.
 
-> **Paper-grade numbers come from the refined extractor.** Original Phase 3 `_summary_*.json` files under-report cond-5 SIB-200 accuracy by 20–35pp because the strict inference-time extractor refused native-script answers. Cite the `_summary_reparsed_*.json` siblings. The refined extractor and its provenance live at [`expedition-tiny-aya/evaluation/scripts/reparse_results.py`](evaluation/scripts/reparse_results.py); the analysis writeup is at [`expedition-tiny-aya/analysis/phase-3/`](analysis/phase-3/).
+> **Paper-grade numbers come from the refined extractor.** Original Phase 3 `_summary_*.json` files under-report cond-5 SIB-200 accuracy by 20–35pp under native-language instructions because the strict inference-time extractor refused native-script answers. Cite the `_summary_reparsed_*.json` siblings. The refined extractor and its provenance live at [`expedition-tiny-aya/evaluation/scripts/reparse_results.py`](evaluation/scripts/reparse_results.py); the analysis writeup is at [`expedition-tiny-aya/analysis/phase-3/`](analysis/phase-3/).
 
 ---
 
@@ -46,7 +46,7 @@ The "Mixed Native Sources" name for cond-3 is a Phase 2 holdover; its meaning sh
 
 - Source is **Python-only** for cond-1, cond-2, and cond-5.
 - **Cond-3 is the deliberate exception** — its community-collected corpus is a different source-file population and may include non-Python files (other non-English programming languages from public repositories) by design.
-- Cond-5's `zh` and `es` runs are constrained to `ur`'s succeeded translation idxs → ~4,400 valid translations per language; `ur` has full 5k coverage. See [`analysis/phase-3/cond5-idx-ledger.md`](analysis/phase-3/cond5-idx-ledger.md).
+- Each cond-5 corpus holds about 4,400 files, not 5,000: the `ur` translation was run on all 5,000 source rows and produced 4,469 valid files, and `zh` and `es` were restricted to the rows where `ur` succeeded (4,433 and 4,361 valid files). See [`analysis/phase-3/cond5-idx-ledger.md`](analysis/phase-3/cond5-idx-ledger.md).
 
 ### Target languages
 
@@ -62,7 +62,7 @@ The "Mixed Native Sources" name for cond-3 is a Phase 2 holdover; its meaning sh
 | **Belebele** | 4-way reading-comprehension MC | — | ✓ |
 | MGSM | Multilingual math reasoning | ✓ | **dropped** (null result at 3.35B, 250 examples/lang) |
 
-Each Phase 3 session evaluates on a `4 benchmarks × template{1,2} × data_lang × instr_lang` matrix, 3 seeds (42, 123, 456) for every condition (seed 123 was added to the 20k, cond-3 and cond-5 conditions in October 2026; all eight of those sessions were published by 2026-10-18 and are provisional pending a software-stack drift check. Seed 456 for the same eight conditions is still being run; `evaluation/scripts/refresh_seed_results.py status` lists which sessions are complete). To run the evaluations for a new seed, see [Running a new seed](evaluation/README.md#running-a-new-seed). See [Evaluation Benchmarks](https://huggingface.co/datasets/legesher/language-decoded-experiments#evaluation-benchmarks) on the HF card for selection rationale per benchmark.
+Each Phase 3 session evaluates on a `4 benchmarks × template{1,2} × data_lang × instr_lang` matrix, 3 seeds (42, 123, 456) for every condition: 37 sessions with the baseline, all published by 1 December 2026. Seed 123 of the 20k, cond-3 and cond-5 conditions was added in October 2026 and seed 456 in November 2026, each on a later software stack than the May 2026 sessions; the HF card describes both, and `evaluation/scripts/refresh_seed_results.py status` lists every session. To run the evaluations for a new seed, see [Running a new seed](evaluation/README.md#running-a-new-seed). See [Evaluation Benchmarks](https://huggingface.co/datasets/legesher/language-decoded-experiments#evaluation-benchmarks) on the HF card for selection rationale per benchmark.
 
 ---
 
@@ -107,7 +107,7 @@ All datasets, trained adapters, evaluation outputs, and analysis tables live on 
 | Repo | Type | Contents |
 | --- | --- | --- |
 | [`language-decoded-experiments`](https://huggingface.co/datasets/legesher/language-decoded-experiments) | Dataset | **Canonical source of truth.** Per-condition training logs, configs, raw evaluation outputs (`_results_*.json`), inference-time summaries (`_summary_*.json`), refined-extractor summaries (`_summary_reparsed_*.json`), and cross-session analysis tables. |
-| [`language-decoded-data`](https://huggingface.co/datasets/legesher/language-decoded-data) | Dataset | Training data for every condition. Configs: `condition-{1,2}-{en,zh,es,ur}-{5k,20k,32k,103k}`, `condition-3-zh-5k` (also published under its Phase 2 name `phase-2-the-stack-v1-condition-3-zh-5k`, same files), `condition-4-zh-5k`, `condition-5-{zh,es,ur}-5k-c4ai-aya-expanse-32b`. (32k = Phase 2 size; 20k = Phase 3 size; 103k uploaded but not yet evaluated.) |
+| [`language-decoded-data`](https://huggingface.co/datasets/legesher/language-decoded-data) | Dataset | Training data for every condition. Configs: `condition-1-en-{5k,20k,103k}`, `condition-2-{zh,es,ur}-{5k,20k,103k}`, `condition-3-zh-5k` (also published under its Phase 2 name `phase-2-the-stack-v1-condition-3-zh-5k`, same files), `condition-4-zh-5k`, `condition-5-{zh,es,ur}-5k-c4ai-aya-expanse-32b`, and the Phase 2 configs under the `phase-2-the-stack-v1-` prefix (5k and 32k). (32k = Phase 2 size; 20k = Phase 3 size; 103k uploaded but not yet evaluated.) |
 | [`language-decoded-lora`](https://huggingface.co/legesher/language-decoded-lora) | Model | LoRA adapters (QLoRA 4-bit via Unsloth) for every trained condition, per-seed. |
 | [`language-decoded-community`](https://huggingface.co/datasets/legesher/language-decoded-community) | Dataset | Human-written native-language code samples (cond-4 source corpus). |
 | [`legesher-native-code` Space](https://huggingface.co/spaces/legesher/legesher-native-code) | Space | Community-contribution interface feeding the cond-4 corpus pipeline. |
@@ -115,7 +115,7 @@ All datasets, trained adapters, evaluation outputs, and analysis tables live on 
 
 ### Per-session file layout (on `language-decoded-experiments`)
 
-Each Phase 3 session directory (e.g. `phase3/conditions/condition-5-ur-5k/seed42/`) contains, per template / benchmark:
+Each Phase 3 session directory (e.g. `phase3/conditions/condition-5-ur-5k/seed42/`) contains, per template:
 
 - `*_results_*.json` — raw model outputs (frozen historical record).
 - `*_summary_*.json` — inference-time extractor accuracies (frozen).
@@ -132,7 +132,7 @@ Top-level path:
 1. **Datasets and adapters** are public on Hugging Face. Pulling `legesher/language-decoded-data` and `legesher/language-decoded-lora` is enough to retrain or re-evaluate any condition from scratch.
 2. **Evaluation** runs through `evaluation/scripts/evaluate.ipynb` against the four Phase 3 benchmarks ([`facebook/xnli`](https://huggingface.co/datasets/facebook/xnli), [`INK-USC/xcsr`](https://huggingface.co/datasets/INK-USC/xcsr), [`mteb/sib200`](https://huggingface.co/datasets/mteb/sib200), [`facebook/belebele`](https://huggingface.co/datasets/facebook/belebele)) on the full `template{1,2} × data_lang × instr_lang` matrix. Every session reads one published input cache (benchmark rows, prompts and token ids), which the notebook downloads at a fixed revision from `phase3/eval-cache/` on `language-decoded-experiments`; [`evaluation/README.md`](evaluation/README.md#input-cache) says how to download and use it yourself.
 3. **Refined post-hoc scoring** is applied by running [`evaluation/scripts/reparse_results.py`](evaluation/scripts/reparse_results.py) over the `_results_*.json` outputs; this produces the `_summary_reparsed_*.json` siblings and stamps `_extractor_provenance` (with a `content_sha256` of the extractor source) into every reparsed summary.
-4. **Cross-session tables** are rebuilt with the `evaluation/scripts/build_*.py` scripts (comparison, framework, vs-baseline, correct-via-constant). Outputs are the `cells.tsv` / `vs_baseline_cells.tsv` / framework views / `conclusion_flips.tsv` files on the HF dataset.
+4. **Cross-session tables** are rebuilt with the `evaluation/scripts/build_*.py` scripts (comparison, framework, vs-baseline, significance, correct-via-constant). Outputs are the `cells.tsv` / `vs_baseline_cells.tsv` / framework views / `conclusion_flips.tsv` / `significance.tsv` files on the HF dataset.
 
 The reproducibility block in [`analysis/phase-3/phase3-refined-evaluation.md`](analysis/phase-3/phase3-refined-evaluation.md#reproducibility) has the end-to-end recipe.
 
@@ -185,7 +185,7 @@ Kaggle compute runs (training and evaluation execution) were operated by Madi, R
 
 ```bibtex
 @misc{language-decoded-2026,
-  title={Language Decoded: Exploring the Impact of Native Code on Multilingual Models},
+  title={Language, Decoded: Exploring the Impact of Fine-Tuning a Multilingual Model on Native-Language Code},
   author={Madison Edgar and Saad Ahmed Bazaz and Tom Sherborne and Rashik Shahjahan and Khojasteh Mirza and Sarah Jawaid and Rafay Mustafa and Sohaib Ahmed Bazaz},
   year={2026},
   publisher={Hugging Face},

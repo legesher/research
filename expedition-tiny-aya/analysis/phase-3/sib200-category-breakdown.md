@@ -6,6 +6,8 @@ Companion TSV: [`sib200-category-accuracy.tsv`](sib200-category-accuracy.tsv) (7
 
 ## Provenance
 
+> **Snapshot (note added 2026-12-01).** Built on 2026-07-09 from the sessions listed below. Seeds 123 and 456 of `condition-5-ur-5k` and `condition-5-es-5k` were published later and are not in this page or its TSV.
+
 - Run 2026-07-09 against HF main, `legesher/language-decoded-experiments`, per-row files `phase3/conditions/<cond>/seed<N>/<cond>_seed<N>_results_template{1,2}.json`.
 - Conditions and seeds: baseline (seed none), condition-2-ur-5k (seeds 42/123/456), condition-5-ur-5k (seed 42), condition-5-es-5k (seed 42). 12 results files, 112 SIB-200 cells, 22,848 rows.
 - Extractor: refined (`reparse_results.extract_sib200_category`), the extractor behind all published Phase-3 refined numbers.
